@@ -30,7 +30,7 @@ jobs:
       - name: Configure .env and restart stack
         uses: appleboy/ssh-action@v1.2.0
         env:
-          WG_HOST: ${{ vars.WG_HOST || '24testreservation.ru' }}
+          WG_HOST: ${{ vars.WG_HOST }}
           WG_PORT: ${{ vars.WG_PORT || '443' }}
           AMNEZIA_UI_PORT: ${{ vars.AMNEZIA_UI_PORT || '51822' }}
           AMNEZIA_LANGUAGE: ${{ vars.AMNEZIA_LANGUAGE || 'ru' }}
@@ -54,9 +54,9 @@ jobs:
             mkdir -p amnezia/wireguard
             chmod 700 amnezia/wireguard
             chmod 600 amnezia/wireguard/wg0.json 2>/dev/null || true
-            docker compose pull cursor-proxy || true
+            docker compose pull http-proxy || true
             docker compose up -d --build --remove-orphans
             docker compose ps
             docker exec amnezia-wg-easy wg show | grep -c '^peer:' || true
             docker compose logs --tail 30 amnezia-wg-easy
-            docker compose logs --tail 20 cursor-proxy
+            docker compose logs --tail 20 http-proxy

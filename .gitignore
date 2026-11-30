@@ -17,9 +17,6 @@ clients/
 # Misc local
 data/
 
-# graphify output (rebuilt locally via `graphify update .`)
-graphify-out/
-
 # Python
 __pycache__/
 *.py[cod]
@@ -41,7 +38,9 @@ node_modules/
 .idea/
 *.swp
 
-# Backup left by `graphify install` when the skill file changes
-.agents/skills/graphify/SKILL.md.bak
-.deploy-keys/
+# Deploy SSH keypair: private key stays out, the public key is committed
+.deploy-keys/*
+!.deploy-keys/gha_deploy.pub
+
+# Extra local config backup (wg0.json is already tracked in git)
 .backup_wg/

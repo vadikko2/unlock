@@ -30,7 +30,9 @@ def env() -> dict[str, str]:
 
 
 def export_config(server: dict, client: dict, values: dict[str, str]) -> str:
-    host = values.get("WG_HOST", "24testreservation.ru")
+    host = values.get("WG_HOST")
+    if not host:
+        raise SystemExit("WG_HOST is not set (set it in .env)")
     port = values.get("WG_PORT", "443")
     dns = values.get("WG_DEFAULT_DNS", "1.1.1.1")
     allowed = values.get("WG_ALLOWED_IPS", "0.0.0.0/0")

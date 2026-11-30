@@ -1,4 +1,4 @@
-# AmneziaWG + Cursor (GOST) proxy.
+# AmneziaWG + shared HTTP proxy (GOST) for Cursor, Claude Code and other agents.
 # Target: VDS with Docker (NOT Timeweb App Platform — see README).
 #
 # Secrets come from .env (copy .env.example → .env). Never commit .env.
@@ -37,9 +37,9 @@ services:
       net.ipv4.conf.all.src_valid_mark: "1"
       net.ipv4.ip_forward: "1"
 
-  cursor-proxy:
+  http-proxy:
     image: ginuerzh/gost:latest
-    container_name: cursor-proxy
+    container_name: http-proxy
     restart: unless-stopped
     command:
       - "-L=${PROXY_USER:?set PROXY_USER in .env}:${PROXY_PASSWORD:?set PROXY_PASSWORD in .env}@:8080"

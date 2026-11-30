@@ -5,5 +5,4 @@
 ```bash
 make add-client NAME="Device"
 git add amnezia/wireguard/wg0.json && git commit && git push
-make send NAME="Device"    # QR downloads the .conf onto a phone
 ```
