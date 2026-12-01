@@ -207,7 +207,7 @@ def build_router(cfg: dict) -> Router:
         if not cb.message:
             return
         await cb.message.answer("Проверяю…")
-        await cb.message.answer(await status_mod.build_status(cfg))
+        await cb.message.answer(await status_mod.build_status(cfg), reply_markup=kb)
 
     @router.callback_query(F.data == "sync_git")
     async def on_sync_git(cb: CallbackQuery):
@@ -216,14 +216,14 @@ def build_router(cfg: dict) -> Router:
             return
         await cb.message.answer("Синхронизирую wg0.json в git…")
         ok, note = await git_sync.sync(cfg)
-        await cb.message.answer(("✅ " if ok else "⚠️ ") + note)
+        await cb.message.answer(("✅ " if ok else "⚠️ ") + note, reply_markup=kb)
 
     @router.callback_query(F.data == "proxy_help")
     async def on_proxy_help(cb: CallbackQuery):
         await cb.answer()
         if not cb.message:
             return
-        await cb.message.answer(proxy_help_text(cfg))
+        await cb.message.answer(proxy_help_text(cfg), reply_markup=kb)
 
     @router.message(ConfigForm.name, F.text)
     async def on_name(message: Message, state: FSMContext):
