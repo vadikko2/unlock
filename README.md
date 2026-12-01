@@ -95,20 +95,19 @@ Any agent that honors the standard `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` var
 
 ---
 
-## Deploy / verifying the rename (`cursor-proxy` → `http-proxy`)
+## Deploy
 
-Deploy on push to `master` creates `http-proxy` and removes the old `cursor-proxy` (`--remove-orphans`). Port `1080` and the `PROXY_*` variables are unchanged — no VDS firewall changes.
+Deployment runs on every push to `master` via GitHub Actions: it syncs `docker-compose.yml`, `amnezia/` and `.env.example` to `/opt/unlock`, writes `.env` from the GitHub variables/secrets, then runs `docker compose up -d --build --remove-orphans`.
 
 Verify on the server after a green run:
 
 ```bash
 cd /opt/unlock
-docker compose ps                    # should show http-proxy, not cursor-proxy
-docker ps -a | grep cursor-proxy     # empty — old container removed
-docker logs -f http-proxy            # live agent requests
+docker compose ps         # amnezia-wg-easy + http-proxy, both Up
+docker logs -f http-proxy # live agent requests
 ```
 
-Check the proxy from the server itself (credentials from `/opt/unlock/.env`):
+Check the proxy from the server itself (credentials in `/opt/unlock/.env`):
 
 ```bash
 curl -sS -x http://USER:PASSWORD@127.0.0.1:1080 https://api.ipify.org
