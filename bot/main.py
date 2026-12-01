@@ -5,6 +5,7 @@ Whitelist-only. Runs with long polling, no webhook.
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 import os
 from pathlib import Path
@@ -148,7 +149,7 @@ async def issue_config(message: Message, name: str, cfg: dict) -> None:
     fname = safe_filename(name)
     await message.answer_document(
         BufferedInputFile(conf.encode("utf-8"), filename=f"{fname}.conf"),
-        caption=f"Конфиг «{name}» · {result['client']['address']}",
+        caption=f"Конфиг «{html.escape(name)}» · {result['client']['address']}",
     )
     await message.answer_photo(
         BufferedInputFile(qr.make_qr_png(conf), filename=f"{fname}.png"),

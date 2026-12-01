@@ -8,6 +8,7 @@ first and reuse the session cookie for the client list.
 """
 from __future__ import annotations
 
+import html
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -89,7 +90,7 @@ async def build_status(cfg: dict) -> str:
         enabled = sum(1 for c in clients.values() if c.get("enabled", True))
         lines.append(f"📄 wg0.json: {enabled} из {total} клиентов включено")
     except Exception as e:  # noqa: BLE001
-        lines.append(f"📄 wg0.json: ❌ {e}")
+        lines.append(f"📄 wg0.json: ❌ {html.escape(str(e))}")
 
     panel_ok = await _panel_ok(cfg)
     lines.append("🖥 Панель amnezia: " + ("✅ доступна" if panel_ok else "❌ недоступна"))
@@ -98,7 +99,7 @@ async def build_status(cfg: dict) -> str:
     if total is None:
         lines.append("🔌 Онлайн-устройства: н/д (API не отдал данные)")
     else:
-        lines.append(f"🔌 Онлайн (handshake < 2 мин): {active} из {total}")
+        lines.append(f"🔌 Онлайн (handshake ≤ 2 мин): {active} из {total}")
 
     ip = await _proxy_egress(cfg)
     if ip is None:
