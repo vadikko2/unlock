@@ -1,0 +1,176 @@
+"""Telegram bot for the unlock VPN: issue AmneziaWG configs + report status.
+
+Whitelist-only. Runs with long polling, no webhook.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+from datetime import datetime
+from pathlib import Path
+
+from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
+from aiogram.client.default import DefaultBotProperties
+from aiogram.filters import CommandStart
+from aiogram.types import (
+    BufferedInputFile,
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+)
+
+import amnezia
+import git_sync
+import qr
+import status as status_mod
+
+logging.basicConfig(
+    level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
+)
+log = logging.getLogger("tg-bot")
+
+
+def load_cfg() -> dict:
+    return {
+        "TG_BOT_TOKEN": os.environ["TG_BOT_TOKEN"],
+        "TG_WHITELIST": os.environ.get("TG_WHITELIST", ""),
+        "TG_GITHUB_TOKEN": os.environ.get("TG_GITHUB_TOKEN", ""),
+        "TG_GITHUB_REPO": os.environ.get("TG_GITHUB_REPO", ""),
+        "TG_GITHUB_BRANCH": os.environ.get("TG_GITHUB_BRANCH", "master"),
+        "WG_JSON_PATH": os.environ.get("WG_JSON_PATH", "/data/wg0.json"),
+        "AMNEZIA_UI_URL": os.environ.get("AMNEZIA_UI_URL", "http://amnezia-wg-easy:51822"),
+        "PROXY_URL": os.environ.get("PROXY_URL", "http://http-proxy:8080"),
+        "PROXY_USER": os.environ.get("PROXY_USER", ""),
+        "PROXY_PASSWORD": os.environ.get("PROXY_PASSWORD", ""),
+        "values": {
+            "WG_HOST": os.environ["WG_HOST"],
+            "WG_PORT": os.environ.get("WG_PORT", "443"),
+            "WG_DEFAULT_DNS": os.environ.get("WG_DEFAULT_DNS", "1.1.1.1"),
+            "WG_ALLOWED_IPS": os.environ.get("WG_ALLOWED_IPS", "0.0.0.0/0"),
+            "WG_MTU": os.environ.get("WG_MTU", "1280"),
+            "WG_PERSISTENT_KEEPALIVE": os.environ.get("WG_PERSISTENT_KEEPALIVE", "25"),
+        },
+    }
+
+
+def allowed_set(raw: str) -> set[str]:
+    out: set[str] = set()
+    for part in raw.split(","):
+        p = part.strip().lstrip("@").lower()
+        if p:
+            out.add(p)
+    return out
+
+
+class WhitelistMiddleware(BaseMiddleware):
+    def __init__(self, allowed: set[str]) -> None:
+        super().__init__()
+        self.allowed = allowed
+
+    async def __call__(self, handler, event, data):
+        user = getattr(event, "from_user", None)
+        if not user:
+            return
+        username = (getattr(user, "username", None) or "").lower()
+        if username in self.allowed or str(user.id) in self.allowed:
+            return await handler(event, data)
+        log.info("ignored non-whitelisted user id=%s username=%s", user.id, username)
+        return
+
+
+def auto_name() -> str:
+    return "TG-" + datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def safe_filename(name: str) -> str:
+    cleaned = "".join(c if c.isalnum() else "_" for c in name).strip("_")
+    return cleaned or "config"
+
+
+async def issue_config(message: Message, name: str, cfg: dict) -> None:
+    wg_json = Path(cfg["WG_JSON_PATH"])
+    try:
+        result = await asyncio.to_thread(amnezia.add_client, wg_json, name)
+    except Exception as e:  # noqa: BLE001
+        log.exception("add_client failed")
+        await message.answer(f"❌ Не удалось создать конфиг: {e}")
+        return
+
+    conf = amnezia.export_config(result["server"], result["client"], cfg["values"])
+    fname = safe_filename(name)
+    await message.answer_document(
+        BufferedInputFile(conf.encode("utf-8"), filename=f"{fname}.conf"),
+        caption=f"Конфиг «{name}» · {result['client']['address']}",
+    )
+    await message.answer_photo(
+        BufferedInputFile(qr.make_qr_png(conf), filename=f"{fname}.png"),
+        caption="QR — отсканируй в Amnezia",
+    )
+
+    ok, note = await git_sync.sync(cfg)
+    if ok:
+        await message.answer("✅ Пир записан в репозиторий.")
+    else:
+        await message.answer(f"⚠️ В git не записал: {note}")
+
+
+def build_router(cfg: dict) -> Router:
+    router = Router(name="tg-bot")
+    allowed = allowed_set(cfg["TG_WHITELIST"])
+    router.message.outer_middleware(WhitelistMiddleware(allowed))
+    router.callback_query.outer_middleware(WhitelistMiddleware(allowed))
+
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="Получить конфиг", callback_data="get_config")],
+            [InlineKeyboardButton(text="Статус", callback_data="status")],
+        ]
+    )
+
+    @router.message(CommandStart())
+    async def on_start(message: Message):
+        await message.answer(
+            "Привет! Я выдаю AmneziaWG-конфиги и показываю статус VPN.\n\n"
+            "Нажми «Получить конфиг» — пришлю новый конфиг (файл + QR).\n"
+            "Или пришли текст — создам конфиг с этим именем устройства.",
+            reply_markup=kb,
+        )
+
+    @router.callback_query(F.data == "get_config")
+    async def on_get_config(cb: CallbackQuery):
+        await cb.answer()
+        if not cb.message:
+            return
+        await issue_config(cb.message, auto_name(), cfg)
+
+    @router.callback_query(F.data == "status")
+    async def on_status(cb: CallbackQuery):
+        await cb.answer()
+        if not cb.message:
+            return
+        await cb.message.answer("Проверяю…")
+        await cb.message.answer(await status_mod.build_status(cfg))
+
+    @router.message(F.text)
+    async def on_text(message: Message):
+        text = (message.text or "").strip()
+        if not text or text.startswith("/"):
+            return
+        await issue_config(message, text[:50], cfg)
+
+    return router
+
+
+async def main() -> None:
+    cfg = load_cfg()
+    bot = Bot(token=cfg["TG_BOT_TOKEN"], default=DefaultBotProperties(parse_mode="HTML"))
+    dp = Dispatcher()
+    dp.include_router(build_router(cfg))
+    log.info("starting bot, whitelist=%s", sorted(allowed_set(cfg["TG_WHITELIST"])))
+    await dp.start_polling(bot)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

@@ -12,6 +12,7 @@ The stack is in `docker-compose.yml` and runs on the server in `/opt/unlock`:
 
 1. **`amnezia-wg-easy`** — WireGuard with Amnezia obfuscation (UDP `443`) and a web UI (TCP `51822`). Mounts `./amnezia/wireguard`, which holds `wg0.json`.
 2. **`http-proxy`** — a shared GOST proxy (TCP `1080`) with basic auth that tunnels Cursor, Claude Code, Codex and any other agent.
+3. **`tg-bot`** — a whitelist-only Telegram bot that issues new AmneziaWG configs (file + QR) and reports VPN status.
 
 The repository is **private**: `wg0.json` contains client private keys.
 
@@ -22,8 +23,8 @@ The repository is **private**: `wg0.json` contains client private keys.
 1. **Server:** a clean Ubuntu VDS. Install Docker and Compose, add your key and the public key from `.deploy-keys/gha_deploy.pub` to `/root/.ssh/authorized_keys`. On 62yun the root password is taken once from the panel, then key-only; the NIC there is `ens192`, not `eth0`.
 2. **DNS:** an A record for `DOMAIN` in Timeweb pointing at the server's IPv4 (TTL `300`, no Cloudflare proxy). The VDS host and the DNS host can differ.
 3. **GitHub Secrets & Variables:**
-   - **Secrets:** `DEPLOY_HOST` (server IP), `DEPLOY_USER` (`root`), `DEPLOY_SSH_KEY` (deploy private key).
-   - **Variables:** `WG_HOST` (domain), `AMNEZIA_PASSWORD` (panel password), `PROXY_USER` / `PROXY_PASSWORD` (proxy login/password), `PROXY_PORT` (`1080`), `WG_PORT` (`443`), `AMNEZIA_UI_PORT` (`51822`), `AMNEZIA_LANGUAGE` (`ru`).
+   - **Secrets:** `DEPLOY_HOST` (server IP), `DEPLOY_USER` (`root`), `DEPLOY_SSH_KEY` (deploy private key), `TG_BOT_TOKEN` (Telegram bot token from `@BotFather`), `TG_GITHUB_TOKEN` (optional — fine-grained PAT with `contents: write` on this repo, so the bot commits new peers to git).
+   - **Variables:** `WG_HOST` (domain), `AMNEZIA_PASSWORD` (panel password), `PROXY_USER` / `PROXY_PASSWORD` (proxy login/password), `PROXY_PORT` (`1080`), `WG_PORT` (`443`), `AMNEZIA_UI_PORT` (`51822`), `AMNEZIA_LANGUAGE` (`ru`), `TG_WHITELIST` (comma-separated Telegram usernames/ids, e.g. `vadkoz`), `TG_GITHUB_REPO` (e.g. `owner/repo`), `TG_GITHUB_BRANCH` (`master`).
 4. **Run:** push to `master` generates `.env` from the GitHub variables/secrets, syncs files and starts the stack. Locally: `cp .env.example .env && docker compose up -d`.
 
 ---
@@ -40,6 +41,19 @@ make export-client NAME="Phone"   # rebuild clients/Phone.conf
 ```
 
 Don't create peers through the web panel.
+
+---
+
+## Telegram bot
+
+A whitelist-only bot (the `tg-bot` service) issues new AmneziaWG configs and reports status. Send `/start`, then:
+
+- **Получить конфиг** — creates a new peer in `wg0.json` on the server (single-writer `flock`, file re-read from disk each time), then sends the `.conf` file plus a scannable QR. Send a text message instead to name the device. `amnezia-wg-easy` picks the new peer up from `wg0.json` automatically via its config watcher; if a peer doesn't come up, `docker compose restart amnezia-wg-easy`.
+- **Статус** — composite check: `wg0.json` client count, panel reachability, online devices (handshake < 2 min via the wg-easy API) and the proxy egress IP.
+
+Access control is `TG_WHITELIST` (usernames without `@`, or numeric ids, comma-separated); everyone else is ignored.
+
+If `TG_GITHUB_TOKEN` (fine-grained PAT with `contents: write`) is set, the bot also commits the updated `wg0.json` back to the repo; otherwise it says it skipped the git push.
 
 ---
 
