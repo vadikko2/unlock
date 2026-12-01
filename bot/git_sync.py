@@ -7,6 +7,9 @@ or clone inside the container.
 Required fine-grained PAT permissions on the repo:
   * Contents: Read and write
   * Pull requests: Read and write
+
+If the PR cannot be opened (e.g. the token lacks pull-requests permission), the
+branch created for it is deleted again so no orphan branch with keys is left.
 """
 from __future__ import annotations
 
@@ -52,6 +55,22 @@ def _merge(master: dict, local: dict) -> tuple[dict, int]:
     return merged, added
 
 
+async def _delete_branch(client, repo: str, branch: str, headers: dict) -> None:
+    try:
+        await client.delete(
+            f"{API}/repos/{repo}/git/refs/heads/{branch}", headers=headers
+        )
+    except Exception:  # noqa: BLE001 — best-effort cleanup
+        pass
+
+
+def _err_msg(status: int, text: str) -> str:
+    msg = f"HTTP {status}: {text[:200]}"
+    if status == 403:
+        msg += "\n(проверь, что у токена есть права Contents: R/W и Pull requests: R/W)"
+    return msg
+
+
 async def sync(cfg: dict) -> tuple[bool, str]:
     token = (cfg.get("TG_GITHUB_TOKEN") or "").strip()
     repo = (cfg.get("TG_GITHUB_REPO") or "").strip()
@@ -66,6 +85,7 @@ async def sync(cfg: dict) -> tuple[bool, str]:
         return False, f"не прочитал wg0.json: {e}"
 
     headers = _headers(token)
+    new_branch: str | None = None
     async with httpx.AsyncClient(timeout=30) as c:
         try:
             # 1. pull latest master (head sha + current wg0.json)
@@ -129,6 +149,8 @@ async def sync(cfg: dict) -> tuple[bool, str]:
             pr.raise_for_status()
             return True, "PR создан: " + pr.json().get("html_url", new_branch)
         except httpx.HTTPStatusError as e:
-            return False, f"HTTP {e.response.status_code}: {e.response.text[:200]}"
+            await _delete_branch(c, repo, new_branch, headers)
+            return False, _err_msg(e.response.status_code, e.response.text)
         except Exception as e:  # noqa: BLE001
+            await _delete_branch(c, repo, new_branch, headers)
             return False, str(e)
