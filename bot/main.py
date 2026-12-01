@@ -7,12 +7,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from datetime import datetime
 from pathlib import Path
 
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
-from aiogram.filters import CommandStart
+from aiogram.filters import CommandStart, StateFilter
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import (
     BufferedInputFile,
     CallbackQuery,
@@ -80,13 +82,23 @@ class WhitelistMiddleware(BaseMiddleware):
         return
 
 
-def auto_name() -> str:
-    return "TG-" + datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+class ConfigForm(StatesGroup):
+    name = State()
 
 
 def safe_filename(name: str) -> str:
     cleaned = "".join(c if c.isalnum() else "_" for c in name).strip("_")
     return cleaned or "config"
+
+
+def main_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="Получить конфиг", callback_data="get_config")],
+            [InlineKeyboardButton(text="Статус", callback_data="status")],
+            [InlineKeyboardButton(text="Синхронизировать с git", callback_data="sync_git")],
+        ]
+    )
 
 
 async def issue_config(message: Message, name: str, cfg: dict) -> None:
@@ -108,6 +120,7 @@ async def issue_config(message: Message, name: str, cfg: dict) -> None:
         BufferedInputFile(qr.make_qr_png(conf), filename=f"{fname}.png"),
         caption="QR — отсканируй в Amnezia",
     )
+    await message.answer("Готово. Что дальше?", reply_markup=main_keyboard())
 
 
 def build_router(cfg: dict) -> Router:
@@ -116,30 +129,31 @@ def build_router(cfg: dict) -> Router:
     router.message.outer_middleware(WhitelistMiddleware(allowed))
     router.callback_query.outer_middleware(WhitelistMiddleware(allowed))
 
-    kb = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="Получить конфиг", callback_data="get_config")],
-            [InlineKeyboardButton(text="Статус", callback_data="status")],
-            [InlineKeyboardButton(text="Синхронизировать с git", callback_data="sync_git")],
-        ]
-    )
+    kb = main_keyboard()
 
     @router.message(CommandStart())
     async def on_start(message: Message):
         await message.answer(
             "Привет! Я выдаю AmneziaWG-конфиги и показываю статус VPN.\n\n"
-            "«Получить конфиг» — новый конфиг (файл + QR).\n"
-            "Или пришли текст — создам конфиг с этим именем устройства.\n"
+            "«Получить конфиг» — новый конфиг (файл + QR), спрошу имя устройства.\n"
             "«Синхронизировать с git» — записать wg0.json в репозиторий.",
             reply_markup=kb,
         )
 
     @router.callback_query(F.data == "get_config")
-    async def on_get_config(cb: CallbackQuery):
+    async def on_get_config(cb: CallbackQuery, state: FSMContext):
         await cb.answer()
         if not cb.message:
             return
-        await issue_config(cb.message, auto_name(), cfg)
+        await state.set_state(ConfigForm.name)
+        await cb.message.answer(
+            "Как назвать устройство? Пришли имя текстом.",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [InlineKeyboardButton(text="Отмена", callback_data="cancel_name")],
+                ]
+            ),
+        )
 
     @router.callback_query(F.data == "status")
     async def on_status(cb: CallbackQuery):
@@ -161,12 +175,30 @@ def build_router(cfg: dict) -> Router:
         else:
             await cb.message.answer(f"⚠️ Не получилось: {note}")
 
-    @router.message(F.text)
-    async def on_text(message: Message):
-        text = (message.text or "").strip()
-        if not text or text.startswith("/"):
+    @router.message(ConfigForm.name, F.text)
+    async def on_name(message: Message, state: FSMContext):
+        await state.clear()
+        name = (message.text or "").strip()[:50]
+        if not name:
+            await message.answer("Имя пустое. Нажми «Получить конфиг» ещё раз.")
             return
-        await issue_config(message, text[:50], cfg)
+        await issue_config(message, name, cfg)
+
+    @router.callback_query(F.data == "cancel_name")
+    async def on_cancel_name(cb: CallbackQuery, state: FSMContext):
+        await cb.answer()
+        await state.clear()
+        if cb.message:
+            await cb.message.answer("Ок, отменил.", reply_markup=kb)
+
+    @router.message(F.text, StateFilter(None))
+    async def on_plain_text(message: Message):
+        if (message.text or "").startswith("/"):
+            return
+        await message.answer(
+            "Нажми «Получить конфиг», чтобы создать конфиг.",
+            reply_markup=kb,
+        )
 
     return router
 
@@ -174,7 +206,7 @@ def build_router(cfg: dict) -> Router:
 async def main() -> None:
     cfg = load_cfg()
     bot = Bot(token=cfg["TG_BOT_TOKEN"], default=DefaultBotProperties(parse_mode="HTML"))
-    dp = Dispatcher()
+    dp = Dispatcher(storage=MemoryStorage())
     dp.include_router(build_router(cfg))
     log.info("starting bot, whitelist=%s", sorted(allowed_set(cfg["TG_WHITELIST"])))
     await dp.start_polling(bot)
