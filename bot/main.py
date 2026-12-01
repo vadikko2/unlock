@@ -109,12 +109,6 @@ async def issue_config(message: Message, name: str, cfg: dict) -> None:
         caption="QR — отсканируй в Amnezia",
     )
 
-    ok, note = await git_sync.sync(cfg)
-    if ok:
-        await message.answer("✅ Пир записан в репозиторий.")
-    else:
-        await message.answer(f"⚠️ В git не записал: {note}")
-
 
 def build_router(cfg: dict) -> Router:
     router = Router(name="tg-bot")
@@ -126,6 +120,7 @@ def build_router(cfg: dict) -> Router:
         inline_keyboard=[
             [InlineKeyboardButton(text="Получить конфиг", callback_data="get_config")],
             [InlineKeyboardButton(text="Статус", callback_data="status")],
+            [InlineKeyboardButton(text="Синхронизировать с git", callback_data="sync_git")],
         ]
     )
 
@@ -133,8 +128,9 @@ def build_router(cfg: dict) -> Router:
     async def on_start(message: Message):
         await message.answer(
             "Привет! Я выдаю AmneziaWG-конфиги и показываю статус VPN.\n\n"
-            "Нажми «Получить конфиг» — пришлю новый конфиг (файл + QR).\n"
-            "Или пришли текст — создам конфиг с этим именем устройства.",
+            "«Получить конфиг» — новый конфиг (файл + QR).\n"
+            "Или пришли текст — создам конфиг с этим именем устройства.\n"
+            "«Синхронизировать с git» — записать wg0.json в репозиторий.",
             reply_markup=kb,
         )
 
@@ -152,6 +148,18 @@ def build_router(cfg: dict) -> Router:
             return
         await cb.message.answer("Проверяю…")
         await cb.message.answer(await status_mod.build_status(cfg))
+
+    @router.callback_query(F.data == "sync_git")
+    async def on_sync_git(cb: CallbackQuery):
+        await cb.answer()
+        if not cb.message:
+            return
+        await cb.message.answer("Синхронизирую wg0.json в git…")
+        ok, note = await git_sync.sync(cfg)
+        if ok:
+            await cb.message.answer("✅ wg0.json записан в репозиторий.")
+        else:
+            await cb.message.answer(f"⚠️ Не получилось: {note}")
 
     @router.message(F.text)
     async def on_text(message: Message):

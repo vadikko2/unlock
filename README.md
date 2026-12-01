@@ -50,10 +50,9 @@ A whitelist-only bot (the `tg-bot` service) issues new AmneziaWG configs and rep
 
 - **Получить конфиг** — creates a new peer in `wg0.json` on the server (single-writer `flock`, file re-read from disk each time), then sends the `.conf` file plus a scannable QR. Send a text message instead to name the device. `amnezia-wg-easy` picks the new peer up from `wg0.json` automatically via its config watcher; if a peer doesn't come up, `docker compose restart amnezia-wg-easy`.
 - **Статус** — composite check: `wg0.json` client count, panel reachability, online devices (handshake < 2 min via the wg-easy API) and the proxy egress IP.
+- **Синхронизировать с git** — on demand, commits the server's `wg0.json` back to the repo (so peers created by the bot survive the next deploy). Needs `TG_GITHUB_TOKEN` (fine-grained PAT with `contents: write`); without it the button reports that the push was skipped.
 
 Access control is `TG_WHITELIST` (usernames without `@`, or numeric ids, comma-separated); everyone else is ignored.
-
-If `TG_GITHUB_TOKEN` (fine-grained PAT with `contents: write`) is set, the bot also commits the updated `wg0.json` back to the repo; otherwise it says it skipped the git push.
 
 ---
 
