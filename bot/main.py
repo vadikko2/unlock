@@ -112,12 +112,21 @@ def proxy_help_text(cfg: dict) -> str:
     port = cfg.get("PROXY_PORT", "1080")
     url = f"http://{user}:{pwd}@{domain}:{port}"
     no_proxy = "localhost,127.0.0.1,::1,.local,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+    claude_json = (
+        "{\n"
+        '  "env": {\n'
+        f'    "HTTPS_PROXY": "{url}",\n'
+        f'    "HTTP_PROXY": "{url}",\n'
+        f'    "NO_PROXY": "{no_proxy}"\n'
+        "  }\n"
+        "}"
+    )
     return (
         f"Прокси: <code>{url}</code>\n\n"
         "<b>Проверка</b> — скопируй в консоль, вернёт внешний IP сервера:\n"
         f"<pre>curl -sS -x {url} https://api.ipify.org</pre>\n"
-        "<b>Claude Code</b> — в ~/.claude/settings.json, в <code>env</code>:\n"
-        f"<pre>HTTPS_PROXY={url}\nHTTP_PROXY={url}\nNO_PROXY={no_proxy}</pre>\n"
+        "<b>Claude Code</b> — ~/.claude/settings.json (остальные поля опусти):\n"
+        f"<pre>{claude_json}</pre>\n"
         "<b>Codex</b> — перед запуском:\n"
         f"<pre>export HTTPS_PROXY={url}\nexport HTTP_PROXY={url}\nexport NO_PROXY={no_proxy}</pre>\n"
         "<b>Cursor</b> — Preferences → Open User Settings (JSON):\n"
