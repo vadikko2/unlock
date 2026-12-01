@@ -1,19 +1,24 @@
-"""Best-effort push of the updated wg0.json back into the GitHub repo.
+"""Sync the server's wg0.json back to GitHub as a pull request.
 
-Uses the GitHub Contents API (a git commit under the hood) with a fine-grained
-PAT that has `contents: write` on the repo. If the token/repo are not
-configured, sync() reports a reason and the bot tells the user to push by hand.
+Flow (per request): pull the latest master, layer the bot's new configs on top,
+open a PR against master. Implemented with the GitHub REST API — no git binary
+or clone inside the container.
+
+Required fine-grained PAT permissions on the repo:
+  * Contents: Read and write
+  * Pull requests: Read and write
 """
 from __future__ import annotations
 
 import base64
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
 
 GIT_WG_PATH = "amnezia/wireguard/wg0.json"
-API = "https://api.github.com/repos/{repo}/contents/{path}"
+API = "https://api.github.com"
 
 
 def _headers(token: str) -> dict[str, str]:
@@ -24,20 +29,27 @@ def _headers(token: str) -> dict[str, str]:
     }
 
 
-def _merge_into_remote(remote: dict, local: dict) -> dict:
-    raw = remote.get("content", "") or ""
-    remote_data = json.loads(base64.b64decode(raw).decode("utf-8"))
-    remote_clients = remote_data.setdefault("clients", {})
-    for cid, cl in (local.get("clients") or {}).items():
-        if cid not in remote_clients:
-            remote_clients[cid] = cl
-    return remote_data
-
-
-def _body(data: dict) -> str:
+def _b64(data: dict) -> str:
     return base64.b64encode(
         json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8") + b"\n"
     ).decode()
+
+
+def _merge(master: dict, local: dict) -> tuple[dict, int]:
+    """Union the local clients into master's document.
+
+    The server block stays master's (the bot never touches it). Returns the
+    merged document and how many clients were newly added.
+    """
+    merged = dict(master)
+    master_clients = dict(master.get("clients") or {})
+    added = 0
+    for cid, cl in (local.get("clients") or {}).items():
+        if cid not in master_clients:
+            master_clients[cid] = cl
+            added += 1
+    merged["clients"] = master_clients
+    return merged, added
 
 
 async def sync(cfg: dict) -> tuple[bool, str]:
@@ -49,43 +61,74 @@ async def sync(cfg: dict) -> tuple[bool, str]:
     branch = cfg.get("TG_GITHUB_BRANCH") or "master"
     local = Path(cfg["WG_JSON_PATH"])
     try:
-        content = local.read_bytes()
+        local_data = json.loads(local.read_text(encoding="utf-8"))
     except OSError as e:
         return False, f"не прочитал wg0.json: {e}"
 
-    url = API.format(repo=repo, path=GIT_WG_PATH)
-    async with httpx.AsyncClient(timeout=20) as c:
+    headers = _headers(token)
+    async with httpx.AsyncClient(timeout=30) as c:
         try:
-            r = await c.get(url, headers=_headers(token), params={"ref": branch})
-            r.raise_for_status()
-            sha = r.json()["sha"]
+            # 1. pull latest master (head sha + current wg0.json)
+            ref = await c.get(
+                f"{API}/repos/{repo}/git/ref/heads/{branch}", headers=headers
+            )
+            ref.raise_for_status()
+            master_head = ref.json()["object"]["sha"]
 
-            payload = {
-                "message": "feat: tg-bot — add client",
-                "content": base64.b64encode(content).decode(),
-                "sha": sha,
-                "branch": branch,
-            }
-            r2 = await c.put(url, headers=_headers(token), json=payload)
-            if r2.status_code in (409, 422):
-                # Someone changed the file meanwhile: fetch latest, merge our
-                # new clients in, retry once.
-                r3 = await c.get(url, headers=_headers(token), params={"ref": branch})
-                r3.raise_for_status()
-                remote = r3.json()
-                merged = _merge_into_remote(remote, json.loads(content))
-                payload2 = {
-                    "message": "feat: tg-bot — add client",
-                    "content": _body(merged),
-                    "sha": remote["sha"],
-                    "branch": branch,
-                }
-                r4 = await c.put(url, headers=_headers(token), json=payload2)
-                r4.raise_for_status()
-            else:
-                r2.raise_for_status()
-            return True, ""
+            fr = await c.get(
+                f"{API}/repos/{repo}/contents/{GIT_WG_PATH}",
+                headers=headers,
+                params={"ref": branch},
+            )
+            fr.raise_for_status()
+            master_file = fr.json()
+            master_sha = master_file["sha"]
+            master_data = json.loads(
+                base64.b64decode(master_file["content"]).decode("utf-8")
+            )
+
+            # 2. layer the bot's configs on top of master
+            merged, added = _merge(master_data, local_data)
+            if added == 0:
+                return True, "изменений нет — PR не нужен"
+
+            # 3. new branch from master
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+            new_branch = f"tg-bot/{stamp}"
+            nb = await c.post(
+                f"{API}/repos/{repo}/git/refs",
+                headers=headers,
+                json={"ref": f"refs/heads/{new_branch}", "sha": master_head},
+            )
+            nb.raise_for_status()
+
+            # 4. commit wg0.json onto the branch
+            cu = await c.put(
+                f"{API}/repos/{repo}/contents/{GIT_WG_PATH}",
+                headers=headers,
+                json={
+                    "message": f"feat: tg-bot — {added} new client(s)",
+                    "content": _b64(merged),
+                    "sha": master_sha,
+                    "branch": new_branch,
+                },
+            )
+            cu.raise_for_status()
+
+            # 5. open the PR
+            pr = await c.post(
+                f"{API}/repos/{repo}/pulls",
+                headers=headers,
+                json={
+                    "title": f"tg-bot: add {added} VPN config(s)",
+                    "head": new_branch,
+                    "base": branch,
+                    "body": "Новые пиры, добавленные через tg-бота.",
+                },
+            )
+            pr.raise_for_status()
+            return True, "PR создан: " + pr.json().get("html_url", new_branch)
         except httpx.HTTPStatusError as e:
-            return False, f"HTTP {e.response.status_code}"
-        except Exception as e:  # noqa: BLE001 — report any failure to the user
+            return False, f"HTTP {e.response.status_code}: {e.response.text[:200]}"
+        except Exception as e:  # noqa: BLE001
             return False, str(e)

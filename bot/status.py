@@ -2,6 +2,9 @@
 
 Layered, best-effort: every check degrades gracefully if a dependency is
 unavailable instead of failing the whole report.
+
+The wg-easy panel API requires a session, so we log in with AMNEZIA_PASSWORD
+first and reuse the session cookie for the client list.
 """
 from __future__ import annotations
 
@@ -23,14 +26,20 @@ async def _panel_ok(cfg: dict) -> bool:
 
 async def _handshakes(cfg: dict) -> tuple[int | None, int | None]:
     """Return (total, active) from wg-easy's API, or (None, None) if unavailable."""
-    url = cfg["AMNEZIA_UI_URL"].rstrip("/") + "/api/wireguard/client"
-    try:
-        async with httpx.AsyncClient(timeout=5) as c:
-            r = await c.get(url)
+    base = cfg["AMNEZIA_UI_URL"].rstrip("/")
+    password = cfg.get("AMNEZIA_PASSWORD")
+    async with httpx.AsyncClient(timeout=6) as c:
+        if password:
+            try:
+                await c.post(base + "/api/session", json={"password": password})
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            r = await c.get(base + "/api/wireguard/client")
             r.raise_for_status()
             data = r.json()
-    except Exception:  # noqa: BLE001
-        return None, None
+        except Exception:  # noqa: BLE001
+            return None, None
 
     if isinstance(data, dict):
         data = data.get("clients") or []

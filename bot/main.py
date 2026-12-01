@@ -26,6 +26,7 @@ from aiogram.types import (
 import amnezia
 import git_sync
 import qr
+import reload as wg_reload
 import status as status_mod
 
 logging.basicConfig(
@@ -46,6 +47,8 @@ def load_cfg() -> dict:
         "PROXY_URL": os.environ.get("PROXY_URL", "http://http-proxy:8080"),
         "PROXY_USER": os.environ.get("PROXY_USER", ""),
         "PROXY_PASSWORD": os.environ.get("PROXY_PASSWORD", ""),
+        "PROXY_PORT": os.environ.get("PROXY_PORT", "1080"),
+        "AMNEZIA_PASSWORD": os.environ.get("AMNEZIA_PASSWORD", ""),
         "values": {
             "WG_HOST": os.environ["WG_HOST"],
             "WG_PORT": os.environ.get("WG_PORT", "443"),
@@ -96,8 +99,30 @@ def main_keyboard() -> InlineKeyboardMarkup:
         inline_keyboard=[
             [InlineKeyboardButton(text="Получить конфиг", callback_data="get_config")],
             [InlineKeyboardButton(text="Статус", callback_data="status")],
+            [InlineKeyboardButton(text="Подключиться к proxy", callback_data="proxy_help")],
             [InlineKeyboardButton(text="Синхронизировать с git", callback_data="sync_git")],
         ]
+    )
+
+
+def proxy_help_text(cfg: dict) -> str:
+    user = cfg.get("PROXY_USER", "")
+    pwd = cfg.get("PROXY_PASSWORD", "")
+    domain = cfg["values"]["WG_HOST"]
+    port = cfg.get("PROXY_PORT", "1080")
+    url = f"http://{user}:{pwd}@{domain}:{port}"
+    no_proxy = "localhost,127.0.0.1,::1,.local,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+    return (
+        f"Прокси: <code>{url}</code>\n\n"
+        "<b>Проверка</b> — скопируй в консоль, вернёт внешний IP сервера:\n"
+        f"<pre>curl -sS -x {url} https://api.ipify.org</pre>\n"
+        "<b>Claude Code</b> — в ~/.claude/settings.json, в <code>env</code>:\n"
+        f"<pre>HTTPS_PROXY={url}\nHTTP_PROXY={url}\nNO_PROXY={no_proxy}</pre>\n"
+        "<b>Codex</b> — перед запуском:\n"
+        f"<pre>export HTTPS_PROXY={url}\nexport HTTP_PROXY={url}\nexport NO_PROXY={no_proxy}</pre>\n"
+        "<b>Cursor</b> — Preferences → Open User Settings (JSON):\n"
+        f"<pre>\"http.proxy\": \"{url}\",\n\"http.proxyStrictSSL\": true,\n"
+        "\"http.proxySupport\": \"override\",\n\"cursor.general.disableHttp2\": true</pre>"
     )
 
 
@@ -120,7 +145,19 @@ async def issue_config(message: Message, name: str, cfg: dict) -> None:
         BufferedInputFile(qr.make_qr_png(conf), filename=f"{fname}.png"),
         caption="QR — отсканируй в Amnezia",
     )
-    await message.answer("Готово. Что дальше?", reply_markup=main_keyboard())
+    await message.answer("Перезапускаю VPN, чтобы применить новый пир…")
+    ok, note = await wg_reload.reload_wg()
+    if ok:
+        await message.answer(
+            "✅ Готово, пир активен — можно подключаться.",
+            reply_markup=main_keyboard(),
+        )
+    else:
+        await message.answer(
+            f"⚠️ Пир записан, но VPN не перезапустился: {note}\n"
+            "Перезапусти вручную: docker restart amnezia-wg-easy",
+            reply_markup=main_keyboard(),
+        )
 
 
 def build_router(cfg: dict) -> Router:
@@ -170,10 +207,14 @@ def build_router(cfg: dict) -> Router:
             return
         await cb.message.answer("Синхронизирую wg0.json в git…")
         ok, note = await git_sync.sync(cfg)
-        if ok:
-            await cb.message.answer("✅ wg0.json записан в репозиторий.")
-        else:
-            await cb.message.answer(f"⚠️ Не получилось: {note}")
+        await cb.message.answer(("✅ " if ok else "⚠️ ") + note)
+
+    @router.callback_query(F.data == "proxy_help")
+    async def on_proxy_help(cb: CallbackQuery):
+        await cb.answer()
+        if not cb.message:
+            return
+        await cb.message.answer(proxy_help_text(cfg))
 
     @router.message(ConfigForm.name, F.text)
     async def on_name(message: Message, state: FSMContext):

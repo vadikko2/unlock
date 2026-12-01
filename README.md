@@ -48,8 +48,9 @@ Don't create peers through the web panel.
 
 A whitelist-only bot (the `tg-bot` service) issues new AmneziaWG configs and reports status. Send `/start`, then:
 
-- **Получить конфиг** — asks for a device name, then creates a new peer in `wg0.json` on the server (single-writer `flock`, file re-read from disk each time) and sends the `.conf` file plus a scannable QR, then returns to the main menu. `amnezia-wg-easy` picks the new peer up from `wg0.json` automatically via its config watcher; if a peer doesn't come up, `docker compose restart amnezia-wg-easy`.
+- **Получить конфиг** — asks for a device name, creates a new peer in `wg0.json` (single-writer `flock`, file re-read from disk each time), sends the `.conf` plus a scannable QR, then restarts `amnezia-wg-easy` to apply the peer (wg-easy loads `wg0.json` only at startup — no live watcher) and returns to the main menu.
 - **Статус** — composite check: `wg0.json` client count, panel reachability, online devices (handshake < 2 min via the wg-easy API) and the proxy egress IP.
+- **Подключиться к proxy** — sends the proxy URL and setup snippets for Claude Code, Codex and Cursor.
 - **Синхронизировать с git** — on demand, commits the server's `wg0.json` back to the repo (so peers created by the bot survive the next deploy). Needs `TG_GITHUB_TOKEN` (fine-grained PAT with `contents: write`); without it the button reports that the push was skipped.
 
 Access control is `TG_WHITELIST` (usernames without `@`, or numeric ids, comma-separated); everyone else is ignored.
