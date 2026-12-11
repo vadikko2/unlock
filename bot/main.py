@@ -280,15 +280,34 @@ AMNEZIA_APPS = (
 )
 
 
-async def issue_vless(message: Message, name: str, cfg: dict) -> None:
+def _name_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="Отмена", callback_data="cancel_name")]]
+    )
+
+
+async def issue_vless(message: Message, name: str, cfg: dict, state: FSMContext | None = None) -> None:
     path = Path(cfg["VLESS_CLIENTS_PATH"])
     try:
         client = await asyncio.to_thread(vless.add_client, path, name)
         link = vless.share_link(client, cfg)
+    except vless.NameTaken:
+        if state is not None:
+            await state.set_state(ConfigForm.name)
+            await state.update_data(kind="vless")
+        await message.answer(
+            f"Имя «{html.escape(name)}» уже занято. Пришли другое.",
+            reply_markup=_name_keyboard(),
+        )
+        return
     except Exception as e:  # noqa: BLE001
+        if state is not None:
+            await state.clear()
         log.exception("vless add_client failed")
         await message.answer(f"❌ Не удалось создать VLESS: {e}")
         return
+    if state is not None:
+        await state.clear()
     try:
         await asyncio.to_thread(vless.render, cfg)
     except Exception as e:  # noqa: BLE001
@@ -457,11 +476,7 @@ def build_router(cfg: dict, store: access.Store) -> Router:
         label = "Amnezia" if kind == "amnezia" else "VLESS"
         await cb.message.answer(
             f"Как назвать устройство для {label}? Пришли имя текстом.",
-            reply_markup=InlineKeyboardMarkup(
-                inline_keyboard=[
-                    [InlineKeyboardButton(text="Отмена", callback_data="cancel_name")],
-                ]
-            ),
+            reply_markup=_name_keyboard(),
         )
 
     @router.callback_query(F.data == "get_amnezia")
@@ -508,14 +523,14 @@ def build_router(cfg: dict, store: access.Store) -> Router:
     @router.message(ConfigForm.name, F.text)
     async def on_name(message: Message, state: FSMContext):
         data = await state.get_data()
-        await state.clear()
         name = (message.text or "").strip()[:50]
         if not name:
-            await message.answer("Имя пустое. Нажми кнопку конфига ещё раз.")
+            await message.answer("Имя пустое. Пришли другое.", reply_markup=_name_keyboard())
             return
         if data.get("kind") == "vless":
-            await issue_vless(message, name, cfg)
+            await issue_vless(message, name, cfg, state)
         else:
+            await state.clear()
             await issue_config(message, name, cfg)
 
     @router.callback_query(F.data == "cancel_name")

@@ -41,6 +41,14 @@ def share_link(client: dict, cfg: dict) -> str:
     return f"vless://{client['id']}@{host}:{port}?{query}#{name}"
 
 
+class NameTaken(Exception):
+    """A VLESS client with this name already exists, ignoring case."""
+
+    def __init__(self, name: str):
+        self.name = name
+        super().__init__(name)
+
+
 def _write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(mode=0o755, exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
@@ -50,8 +58,22 @@ def _write_json(path: Path, data: dict) -> None:
     os.chmod(path, 0o600)
 
 
+def name_taken(clients: dict, name: str) -> bool:
+    """Xray compares client names case-insensitively, so iPhone and iphone collide."""
+    key = name.strip().casefold()
+    if not key:
+        return False
+    return any(str(c.get("name") or "").strip().casefold() == key for c in clients.values())
+
+
 def add_client(path: Path, name: str) -> dict:
-    """Append one VLESS client. Re-reads the file under an exclusive flock."""
+    """Append one VLESS client. Re-reads the file under an exclusive flock.
+
+    Refuses a name that already exists, ignoring case, before anything is written.
+    """
+    name = name.strip()
+    if not name:
+        raise ValueError("пустое имя")
     lock_path = path.with_name(path.name + ".lock")
     lock_path.parent.mkdir(mode=0o755, exist_ok=True)
     with open(lock_path, "a") as lock:
@@ -62,6 +84,8 @@ def add_client(path: Path, name: str) -> dict:
             else:
                 data = {"clients": {}}
             clients = data.setdefault("clients", {})
+            if name_taken(clients, name):
+                raise NameTaken(name)
             now = (
                 datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
             )
