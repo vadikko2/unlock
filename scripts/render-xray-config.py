@@ -134,6 +134,12 @@ def main() -> None:
     }
 
     OUT_PATH.parent.mkdir(mode=0o755, exist_ok=True)
+    # Directory must stay world-traversable: the container user (65532) needs to
+    # reach config.json and temporary adu payloads under the shared mount.
+    try:
+        OUT_PATH.parent.chmod(0o755)
+    except OSError:
+        pass
     OUT_PATH.write_text(json.dumps(config, indent=2) + "\n")
     # The official image runs as uid 65532 and cannot read a root-owned 0600 file.
     os.chown(OUT_PATH, 65532, 65532)

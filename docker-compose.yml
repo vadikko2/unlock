@@ -100,8 +100,9 @@ services:
     restart: unless-stopped
     command: ["run", "-config", "/etc/xray/config.json"]
     volumes:
-      # Whole dir so the bot can drop a short-lived .adu-*.json for `xray api adu`
-      # without restarting the container. config.json stays host-rendered.
-      - ./xray:/etc/xray:ro
+      # File mount keeps mode/owner of the rendered config (uid 65532, 0400).
+      - ./xray/config.json:/etc/xray/config.json:ro
+      # Shared dir for short-lived `xray api adu` payloads from the bot.
+      - ./xray:/opt/unlock-xray:ro
     ports:
       - "${VLESS_PORT:-443}:${VLESS_PORT:-443}/tcp"

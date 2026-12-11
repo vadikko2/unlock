@@ -74,6 +74,13 @@ def apply_xray_user_sync(client: dict, *, port: int, unlock_root: str) -> None:
     root = Path(unlock_root)
     frag = root / "xray" / f".adu-{client['id']}.json"
     frag.write_text(json.dumps(_adu_payload(client, port)) + "\n", encoding="utf-8")
+    # Xray runs as uid 65532; the shared dir must be traversable and the
+    # fragment readable (no secrets beyond the UUID already in clients.json).
+    try:
+        frag.chmod(0o444)
+        frag.parent.chmod(0o755)
+    except OSError:
+        pass
     try:
         container = docker.from_env().containers.get(XRAY_CONTAINER)
         result = container.exec_run(
@@ -82,7 +89,7 @@ def apply_xray_user_sync(client: dict, *, port: int, unlock_root: str) -> None:
                 "api",
                 "adu",
                 f"-s={XRAY_API}",
-                f"/etc/xray/{frag.name}",
+                f"/opt/unlock-xray/{frag.name}",
             ]
         )
         out = (result.output or b"").decode("utf-8", "replace")
