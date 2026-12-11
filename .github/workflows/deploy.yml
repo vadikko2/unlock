@@ -70,7 +70,7 @@ jobs:
             test -f xray/clients.json
             chmod 600 xray/clients.json
             python3 scripts/render-xray-config.py
-            mkdir -p amnezia/wireguard
+            mkdir -p amnezia/wireguard data/bot
             chmod 700 amnezia/wireguard
             chmod 600 amnezia/wireguard/wg0.json 2>/dev/null || true
             docker compose pull http-proxy || true

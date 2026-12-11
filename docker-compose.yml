@@ -79,6 +79,7 @@ services:
       VLESS_SNI: ${VLESS_SNI:-www.microsoft.com}
       VLESS_CLIENTS_PATH: /opt/unlock/xray/clients.json
       UNLOCK_ROOT: /opt/unlock
+      ACCESS_PATH: /var/lib/unlock-bot/access.json
     volumes:
       # Shared with amnezia-wg-easy: the bot appends peers to the same wg0.json.
       - ./amnezia/wireguard:/data
@@ -86,6 +87,8 @@ services:
       - ./xray:/opt/unlock/xray
       - ./scripts:/opt/unlock/scripts:ro
       - ./.env:/opt/unlock/.env:ro
+      # Approved chats. Not in git and not overwritten by deploy.
+      - ./data/bot:/var/lib/unlock-bot
       # To restart amnezia-wg-easy / xray after writing a client.
       - /var/run/docker.sock:/var/run/docker.sock
 

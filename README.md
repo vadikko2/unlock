@@ -47,7 +47,7 @@ Don't create peers through the web panel.
 
 ## Telegram bot
 
-A whitelist-only bot (the `tg-bot` service) issues new AmneziaWG configs and reports status. Send `/start`, then:
+The `tg-bot` service issues AmneziaWG and VLESS configs. Anyone can use it after an owner confirms that the bot was added to that chat. Send `/start`, then:
 
 - **Конфиг Amnezia** — asks for a device name, creates a new peer in `wg0.json` (single-writer `flock`, file re-read from disk each time), sends the `.conf` plus a scannable QR, then restarts `amnezia-wg-easy` to apply the peer (wg-easy loads `wg0.json` only at startup — no live watcher).
 - **Конфиг VLESS** — asks for a device name, appends a UUID to `xray/clients.json`, re-renders `config.json`, restarts `xray`, and sends a `vless://` link plus a QR for V2Box.
@@ -55,7 +55,7 @@ A whitelist-only bot (the `tg-bot` service) issues new AmneziaWG configs and rep
 - **Подключиться к proxy** — sends the proxy URL and setup snippets for Claude Code, Codex and Cursor.
 - **Синхронизировать с git** — on demand: pulls latest master, layers the bot's new Amnezia peers and VLESS clients on top and opens a **PR** against master. Needs `TG_GITHUB_TOKEN` (fine-grained PAT with `contents: write` **and** `pull-requests: write`); on failure it deletes the temporary branch and reports why. Until that PR is merged, the next deploy restores the client list from `master`.
 
-Access control is `TG_WHITELIST` (usernames without `@`, or numeric ids, comma-separated); everyone else is ignored.
+`TG_WHITELIST` (usernames without `@`, or numeric ids, comma-separated) lists the owners. An owner is allowed immediately and receives an approve/deny prompt when someone else starts the bot or adds it to a group. Approved chats can request configs and status. The proxy credentials and git sync stay with the owners. Approvals are stored in `data/bot/access.json` on the server and are not committed.
 
 ---
 
