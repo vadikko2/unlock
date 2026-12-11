@@ -299,6 +299,17 @@
       "createdAt": "2026-12-11T10:33:30.133Z",
       "updatedAt": "2026-12-11T10:33:30.133Z",
       "enabled": true
+    },
+    "06266ce3-e424-41c2-8c53-1f58f2333837": {
+      "id": "06266ce3-e424-41c2-8c53-1f58f2333837",
+      "name": "phone",
+      "address": "10.9.0.28",
+      "privateKey": "sCSk1R2zOeAzyTohfV6pJnD4hI1gDk82IQy5+VQmK3Y=",
+      "publicKey": "TMoPa9ydCdzhTNKyf24qTykY3XmzfuUiOGo/QyU8X2c=",
+      "preSharedKey": "ZpVazQ7n3sBN0bjufjpyjDvDT1fnqyzCp3vngN9Fgc0=",
+      "createdAt": "2026-12-11T12:06:44.324Z",
+      "updatedAt": "2026-12-11T12:06:44.324Z",
+      "enabled": true
     }
   }
 }
