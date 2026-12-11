@@ -1,12 +1,8 @@
-"""Server-side AmneziaWG client generation against wg0.json.
+"""Server-side AmneziaWG client generation.
 
-The `.conf` format is kept in sync with scripts/amnezia_lib.py::export_config.
-Key generation reuses the same `wg` binary as scripts/add-amnezia-client.py.
-
-Concurrency contract (single writer):
-  * wg0.json is re-read from disk on every call — no in-memory cache.
-  * read-modify-write happens under an exclusive flock on <file>.lock, so only
-    one writer mutates the file at a time.
+Preferred path: create the peer through the wg-easy panel HTTP API. The panel
+updates its in-memory config, writes wg0.json and runs `wg syncconf` — no
+container restart. Direct wg0.json edits are kept for scripts/offline use only.
 """
 from __future__ import annotations
 
@@ -18,6 +14,8 @@ import subprocess
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+
+import httpx
 
 
 def export_config(server: dict, client: dict, values: dict[str, str]) -> str:
@@ -89,11 +87,48 @@ def _write_json(path: Path, data: dict) -> None:
     os.chmod(path, 0o600)
 
 
+async def create_via_panel(cfg: dict, name: str) -> dict:
+    """Create a peer through wg-easy. Returns {client, conf, name}.
+
+    The panel runs `wg syncconf` itself — existing tunnels stay up.
+    """
+    base = (cfg.get("AMNEZIA_UI_URL") or "").rstrip("/")
+    if not base:
+        raise RuntimeError("не задан AMNEZIA_UI_URL")
+    password = cfg.get("AMNEZIA_PASSWORD") or ""
+    label = (name or "").strip() or "client"
+    seeded = f"{label}-{uuid.uuid4()}"
+
+    async with httpx.AsyncClient(timeout=30.0) as http:
+        if password:
+            r = await http.post(base + "/api/session", json={"password": password})
+            r.raise_for_status()
+        r = await http.post(base + "/api/wireguard/client", json={"name": seeded})
+        r.raise_for_status()
+        r = await http.get(base + "/api/wireguard/client")
+        r.raise_for_status()
+        data = r.json()
+        clients = data.get("clients") if isinstance(data, dict) else data
+        if not isinstance(clients, list):
+            raise RuntimeError("панель вернула неожиданный список клиентов")
+        match = next((c for c in clients if c.get("name") == seeded), None)
+        if not match:
+            raise RuntimeError(f"пир «{seeded}» не появился в панели")
+        cid = match["id"]
+        r = await http.get(f"{base}/api/wireguard/client/{cid}/configuration")
+        r.raise_for_status()
+        conf = r.text
+        if not conf.strip().startswith("[Interface]"):
+            raise RuntimeError("панель не отдала .conf")
+
+    return {"client": match, "conf": conf if conf.endswith("\n") else conf + "\n", "name": seeded}
+
+
 def add_client(wg_json: Path, name: str) -> dict:
     """Add a new client to wg0.json and return {'server', 'client'}.
 
-    Re-reads the file from disk while holding an exclusive flock, then writes
-    the updated document back under the same lock.
+    Direct file write — the panel will not see this until restart. Prefer
+    create_via_panel from the bot.
     """
     lock_path = wg_json.with_name(wg_json.name + ".lock")
     with open(lock_path, "a") as lock:

@@ -1,15 +1,16 @@
-"""Restart amnezia-wg-easy so it re-reads wg0.json.
+"""Apply new peers/users without restarting containers when possible.
 
-wg-easy (and its Amnezia fork) loads wg0.json only at startup — there is no
-live file watcher. After the bot appends a peer to wg0.json we restart the
-sibling container, which re-reads the file, regenerates wg0.conf and re-syncs
-the running WireGuard interface. This also refreshes the panel API, so the new
-peer shows up in the Amnezia UI.
+Amnezia: the panel API already runs `wg syncconf` after createClient.
+Xray: HandlerService (`xray api adu`) adds a user to the live inbound.
+Full container restart remains a fallback if the live path fails.
 """
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
+from pathlib import Path
 
 import docker
 
@@ -17,6 +18,8 @@ log = logging.getLogger("tg-bot")
 
 WG_CONTAINER = "amnezia-wg-easy"
 XRAY_CONTAINER = "xray"
+XRAY_API = os.environ.get("VLESS_API_ADDR", "127.0.0.1:10085")
+XRAY_INBOUND_TAG = "vless-reality"
 
 
 def _restart_sync(name: str) -> None:
@@ -40,3 +43,67 @@ async def reload_xray() -> tuple[bool, str]:
     except Exception as e:  # noqa: BLE001
         log.exception("xray reload failed")
         return False, str(e)
+
+
+def _adu_payload(client: dict, port: int) -> dict:
+    # `adu` expects a mini config.json; clients (not users) and email are required.
+    return {
+        "inbounds": [
+            {
+                "tag": XRAY_INBOUND_TAG,
+                "protocol": "vless",
+                "listen": "0.0.0.0",
+                "port": port,
+                "settings": {
+                    "decryption": "none",
+                    "clients": [
+                        {
+                            "id": client["id"],
+                            "email": client["name"],
+                            "flow": client.get("flow") or "xtls-rprx-vision",
+                        }
+                    ],
+                },
+            }
+        ]
+    }
+
+
+def apply_xray_user_sync(client: dict, *, port: int, unlock_root: str) -> None:
+    """Hot-add one VLESS user into the running xray process."""
+    root = Path(unlock_root)
+    frag = root / "xray" / f".adu-{client['id']}.json"
+    frag.write_text(json.dumps(_adu_payload(client, port)) + "\n", encoding="utf-8")
+    try:
+        container = docker.from_env().containers.get(XRAY_CONTAINER)
+        result = container.exec_run(
+            [
+                "xray",
+                "api",
+                "adu",
+                f"-s={XRAY_API}",
+                f"/etc/xray/{frag.name}",
+            ]
+        )
+        out = (result.output or b"").decode("utf-8", "replace")
+        if result.exit_code != 0:
+            raise RuntimeError(out.strip() or f"exit {result.exit_code}")
+        if "Added 0 user" in out:
+            raise RuntimeError(out.strip() or "Added 0 user(s)")
+        log.info("xray adu ok: %s", out.strip().replace("\n", " | "))
+    finally:
+        frag.unlink(missing_ok=True)
+
+
+async def apply_xray_user(client: dict, cfg: dict) -> tuple[bool, str]:
+    port = int(cfg.get("VLESS_PORT") or 443)
+    root = cfg.get("UNLOCK_ROOT") or "/opt/unlock"
+    try:
+        await asyncio.to_thread(apply_xray_user_sync, client, port=port, unlock_root=root)
+        return True, ""
+    except Exception as e:  # noqa: BLE001
+        log.exception("xray hot-add failed, falling back to restart")
+        ok, note = await reload_xray()
+        if ok:
+            return True, "hot-add не вышел, перезапустил xray"
+        return False, note or str(e)

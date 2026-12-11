@@ -315,57 +315,49 @@ async def issue_vless(message: Message, name: str, cfg: dict) -> None:
         BufferedInputFile(qr.make_qr_png(link), filename=f"{fname}.png"),
         caption="QR — отсканируй в V2Box",
     )
-    await message.answer("Перезапускаю VLESS, чтобы применить клиента…")
-    ok, note = await wg_reload.reload_xray()
+    ok, note = await wg_reload.apply_xray_user(client, cfg)
     if ok:
+        extra = f"\n({html.escape(note)})" if note else ""
         await message.answer(
-            "✅ Готово, можно подключаться.\n" + SYNC_HINT,
+            "✅ Готово, можно подключаться." + extra + "\n" + SYNC_HINT,
             reply_markup=keyboard_for(message.from_user, cfg),
         )
     else:
         await message.answer(
-            f"⚠️ Клиент записан, но Xray не перезапустился: {note}\n"
+            f"⚠️ Клиент записан, но Xray его не принял: {html.escape(note)}\n"
             "Перезапусти вручную: docker restart xray\n" + SYNC_HINT,
             reply_markup=keyboard_for(message.from_user, cfg),
         )
 
 
 async def issue_config(message: Message, name: str, cfg: dict) -> None:
-    wg_json = Path(cfg["WG_JSON_PATH"])
     try:
-        result = await asyncio.to_thread(amnezia.add_client, wg_json, name)
+        result = await amnezia.create_via_panel(cfg, name)
     except Exception as e:  # noqa: BLE001
-        log.exception("add_client failed")
+        log.exception("amnezia panel create failed")
         await message.answer(f"❌ Не удалось создать конфиг: {e}")
         return
 
-    conf = amnezia.export_config(result["server"], result["client"], cfg["values"])
-    label = result["client"].get("name") or name
+    conf = result["conf"]
+    label = result.get("name") or name
+    address = result["client"].get("address") or ""
     fname = safe_filename(label)
     await message.answer_document(
         BufferedInputFile(conf.encode("utf-8"), filename=f"{fname}.conf"),
         caption=(
-            f"Конфиг «{html.escape(label)}» · {result['client']['address']}"
-            f"{AMNEZIA_APPS}"
+            f"Конфиг «{html.escape(label)}»"
+            + (f" · {html.escape(str(address))}" if address else "")
+            + AMNEZIA_APPS
         ),
     )
     await message.answer_photo(
         BufferedInputFile(qr.make_qr_png(conf), filename=f"{fname}.png"),
         caption="QR — отсканируй в Amnezia",
     )
-    await message.answer("Перезапускаю VPN, чтобы применить новый пир…")
-    ok, note = await wg_reload.reload_wg()
-    if ok:
-        await message.answer(
-            "✅ Готово, пир активен — можно подключаться.\n" + SYNC_HINT,
-            reply_markup=keyboard_for(message.from_user, cfg),
-        )
-    else:
-        await message.answer(
-            f"⚠️ Пир записан, но VPN не перезапустился: {note}\n"
-            "Перезапусти вручную: docker restart amnezia-wg-easy",
-            reply_markup=keyboard_for(message.from_user, cfg),
-        )
+    await message.answer(
+        "✅ Готово, пир активен — можно подключаться.\n" + SYNC_HINT,
+        reply_markup=keyboard_for(message.from_user, cfg),
+    )
 
 
 def welcome(user, cfg: dict) -> str:

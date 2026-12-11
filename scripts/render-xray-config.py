@@ -92,8 +92,16 @@ def main() -> None:
     if len(short_id) > 16 or len(short_id) % 2 or any(c not in "0123456789abcdef" for c in short_id.lower()):
         raise SystemExit("VLESS_SHORT_ID must be 2-16 hex chars, even length")
 
+    # API listen stays on loopback inside the container. The bot calls
+    # `xray api adu` via docker exec so new users apply without a restart.
+    api_addr = setting(env, "VLESS_API_ADDR", "127.0.0.1:10085")
     config = {
         "log": {"loglevel": "warning"},
+        "api": {
+            "tag": "api",
+            "listen": api_addr,
+            "services": ["HandlerService"],
+        },
         "inbounds": [
             {
                 "tag": "vless-reality",

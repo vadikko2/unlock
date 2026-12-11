@@ -14,6 +14,7 @@ amnezia/wireguard/wg0.conf
 # Rendered Xray config (VLESS private key). Regenerated from .env on deploy.
 xray/config.json
 xray/*.lock
+xray/.adu-*.json
 
 # Per-device handoff files (private keys). Source of truth is wg0.json.
 clients/
