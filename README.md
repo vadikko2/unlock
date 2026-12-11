@@ -55,7 +55,7 @@ The `tg-bot` service issues AmneziaWG and VLESS configs. Anyone can use it after
 - **Подключиться к proxy** — sends the proxy URL and setup snippets for Claude Code, Codex and Cursor.
 - **Синхронизировать с git** — on demand: pulls latest master, layers the bot's new Amnezia peers and VLESS clients on top and opens a **PR** against master. Needs `TG_GITHUB_TOKEN` (fine-grained PAT with `contents: write` **and** `pull-requests: write`); on failure it deletes the temporary branch and reports why. Until that PR is merged, the next deploy restores the client list from `master`.
 
-`TG_WHITELIST` (usernames without `@`, or numeric ids, comma-separated) lists the owners. An owner is allowed immediately and receives an approve/deny prompt when someone else starts the bot or adds it to a group. Approved chats can request configs and status. The proxy credentials and git sync stay with the owners. Approvals are stored in `data/bot/access.json` on the server and are not committed.
+`TG_WHITELIST` (usernames without `@`, or numeric ids, comma-separated) lists the owners. An owner is allowed immediately and receives an approve/deny prompt when someone else starts the bot or adds it to a group. Approved chats can request configs, status, and the proxy setup. Git sync stays with the owners. Approvals are stored in `data/bot/access.json` on the server and are not committed.
 
 ---
 

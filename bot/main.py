@@ -223,9 +223,9 @@ def main_keyboard(*, admin: bool) -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="Конфиг Amnezia", callback_data="get_amnezia")],
         [InlineKeyboardButton(text="Конфиг VLESS", callback_data="get_vless")],
         [InlineKeyboardButton(text="Статус", callback_data="status")],
+        [InlineKeyboardButton(text="Подключиться к proxy", callback_data="proxy_help")],
     ]
     if admin:
-        rows.append([InlineKeyboardButton(text="Подключиться к proxy", callback_data="proxy_help")])
         rows.append([InlineKeyboardButton(text="Синхронизировать с git", callback_data="sync_git")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -479,9 +479,6 @@ def build_router(cfg: dict, store: access.Store) -> Router:
 
     @router.callback_query(F.data == "proxy_help")
     async def on_proxy_help(cb: CallbackQuery):
-        if not is_owner(cb.from_user, cfg):
-            await cb.answer("Это только для владельца", show_alert=True)
-            return
         await cb.answer()
         if not cb.message:
             return
