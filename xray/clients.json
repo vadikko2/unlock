@@ -41,6 +41,13 @@
       "flow": "xtls-rprx-vision",
       "createdAt": "2026-12-11T12:54:36.208Z",
       "enabled": true
+    },
+    "dcfc9ef7-152f-4e6d-bfc9-58f5400e308b": {
+      "id": "dcfc9ef7-152f-4e6d-bfc9-58f5400e308b",
+      "name": "Igorbytest-dcfc9ef7-152f-4e6d-bfc9-58f5400e308b",
+      "flow": "xtls-rprx-vision",
+      "createdAt": "2026-12-11T16:10:50.935Z",
+      "enabled": true
     }
   }
 }
