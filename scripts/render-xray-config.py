@@ -32,10 +32,23 @@ def setting(env: dict[str, str], name: str, default: str = "") -> str:
     return os.environ.get(name) or env.get(name) or default
 
 
+def unique_email(name: str, uid: str, used: set[str]) -> str:
+    """Xray treats this field as a user id and compares it case-insensitively."""
+    base = (name or uid).strip() or uid
+    candidate = base
+    n = 2
+    while candidate.casefold() in used:
+        candidate = f"{base}-{n}"
+        n += 1
+    used.add(candidate.casefold())
+    return candidate
+
+
 def load_users(bootstrap_id: str) -> list[dict]:
     """Enabled clients from xray/clients.json, plus the bootstrap UUID if missing."""
     users: list[dict] = []
     seen: set[str] = set()
+    emails: set[str] = set()
     if CLIENTS_PATH.is_file():
         doc = json.loads(CLIENTS_PATH.read_text(encoding="utf-8"))
         for client in (doc.get("clients") or {}).values():
@@ -49,11 +62,17 @@ def load_users(bootstrap_id: str) -> list[dict]:
                 {
                     "id": uid,
                     "flow": client.get("flow") or "xtls-rprx-vision",
-                    "email": client.get("name") or uid,
+                    "email": unique_email(str(client.get("name") or ""), uid, emails),
                 }
             )
     if bootstrap_id and bootstrap_id not in seen:
-        users.append({"id": bootstrap_id, "flow": "xtls-rprx-vision", "email": "iphone"})
+        users.append(
+            {
+                "id": bootstrap_id,
+                "flow": "xtls-rprx-vision",
+                "email": unique_email("iphone", bootstrap_id, emails),
+            }
+        )
     if not users:
         raise SystemExit("no VLESS clients in xray/clients.json")
     return users
