@@ -23,6 +23,7 @@ from aiogram.types import (
     ChatMemberUpdated,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    LinkPreviewOptions,
     Message,
 )
 
@@ -262,6 +263,22 @@ def proxy_help_text(cfg: dict) -> str:
 
 SYNC_HINT = "Чтобы конфиг пережил следующий деплой, нажми «Синхронизировать с git»."
 
+VLESS_APPS = (
+    "\n\nПриложения:\n"
+    'iPhone — <a href="https://apps.apple.com/app/v2box-v2ray-client/id6446814690">V2Box</a>\n'
+    'Android — <a href="https://github.com/2dust/v2rayNG/releases/latest">v2rayNG</a>\n\n'
+    "Поставь приложение, затем вставь ссылку или отсканируй QR."
+)
+
+NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
+
+AMNEZIA_APPS = (
+    "\n\nПриложения:\n"
+    'iPhone — <a href="https://apps.apple.com/app/amneziawg/id6478942365">AmneziaWG</a>\n'
+    'Android — <a href="https://play.google.com/store/apps/details?id=org.amnezia.awg">AmneziaWG</a>\n\n'
+    "Импортируй файл или отсканируй QR."
+)
+
 
 async def issue_vless(message: Message, name: str, cfg: dict) -> None:
     path = Path(cfg["VLESS_CLIENTS_PATH"])
@@ -284,7 +301,8 @@ async def issue_vless(message: Message, name: str, cfg: dict) -> None:
 
     fname = safe_filename(name)
     await message.answer(
-        f"VLESS «{html.escape(name)}»\n<code>{html.escape(link)}</code>"
+        f"VLESS «{html.escape(name)}»\n<code>{html.escape(link)}</code>{VLESS_APPS}",
+        link_preview_options=NO_PREVIEW,
     )
     await message.answer_photo(
         BufferedInputFile(qr.make_qr_png(link), filename=f"{fname}.png"),
@@ -318,7 +336,10 @@ async def issue_config(message: Message, name: str, cfg: dict) -> None:
     fname = safe_filename(name)
     await message.answer_document(
         BufferedInputFile(conf.encode("utf-8"), filename=f"{fname}.conf"),
-        caption=f"Конфиг «{html.escape(name)}» · {result['client']['address']}",
+        caption=(
+            f"Конфиг «{html.escape(name)}» · {result['client']['address']}"
+            f"{AMNEZIA_APPS}"
+        ),
     )
     await message.answer_photo(
         BufferedInputFile(qr.make_qr_png(conf), filename=f"{fname}.png"),
