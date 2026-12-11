@@ -321,6 +321,17 @@
       "createdAt": "2026-12-11T12:56:02.358Z",
       "updatedAt": "2026-12-11T12:56:02.358Z",
       "enabled": true
+    },
+    "f92d1d94-b720-47a4-8a95-b9ec84ab6548": {
+      "id": "f92d1d94-b720-47a4-8a95-b9ec84ab6548",
+      "name": "Test-25f97614-d924-4814-9fa0-22f489a96632",
+      "address": "10.9.0.30",
+      "privateKey": "SI0slF3DuNkYfp+iNvSZtb9Qeac7K/n85E41bZNhBmc=",
+      "publicKey": "vbYG6gIzfoldiRrufv/EnqK6QTli/qKylKMLVxB3Iig=",
+      "preSharedKey": "QUjaYJYWwg9uijE1SGc0YUo+QpzELh05qfPKYjXwYz4=",
+      "createdAt": "2026-12-11T12:58:38.937Z",
+      "updatedAt": "2026-12-11T12:58:38.937Z",
+      "enabled": true
     }
   }
 }
