@@ -310,6 +310,17 @@
       "createdAt": "2026-12-11T12:06:44.324Z",
       "updatedAt": "2026-12-11T12:06:44.324Z",
       "enabled": true
+    },
+    "b5be00e9-2aec-42fc-96ea-22890239e558": {
+      "id": "b5be00e9-2aec-42fc-96ea-22890239e558",
+      "name": "Samsung s24 ultra-9c440661-ca5f-454e-9f8c-77a7984dd611",
+      "address": "10.9.0.29",
+      "privateKey": "+LkgeIi42ai2yf92xgu8Q/tD4pupdhis815Cjq8X+EU=",
+      "publicKey": "HfzBKl/HoNXhBQAAMUE01aPNjL2/Uoei70sIuWzspBs=",
+      "preSharedKey": "z2bOehTeRkNRSh6zWUgfu8sirTcWzaSvXcRIleTnRiU=",
+      "createdAt": "2026-12-11T12:56:02.358Z",
+      "updatedAt": "2026-12-11T12:56:02.358Z",
+      "enabled": true
     }
   }
 }
