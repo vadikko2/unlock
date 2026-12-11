@@ -6,6 +6,20 @@
       "flow": "xtls-rprx-vision",
       "createdAt": "2026-12-11T11:00:43.000Z",
       "enabled": true
+    },
+    "eb81f235-2422-483c-aed0-cd0f66dc32c1": {
+      "id": "eb81f235-2422-483c-aed0-cd0f66dc32c1",
+      "name": "Test",
+      "flow": "xtls-rprx-vision",
+      "createdAt": "2026-12-11T11:10:02.883Z",
+      "enabled": true
+    },
+    "244a93cc-b930-4e6f-8282-c55e89465f25": {
+      "id": "244a93cc-b930-4e6f-8282-c55e89465f25",
+      "name": "Папа 2",
+      "flow": "xtls-rprx-vision",
+      "createdAt": "2026-12-11T11:13:30.376Z",
+      "enabled": true
     }
   }
 }
