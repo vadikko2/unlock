@@ -27,6 +27,13 @@
       "flow": "xtls-rprx-vision",
       "createdAt": "2026-12-11T11:35:35.987Z",
       "enabled": true
+    },
+    "18a4bf3e-ec45-47a0-80cf-9873f5e50f9f": {
+      "id": "18a4bf3e-ec45-47a0-80cf-9873f5e50f9f",
+      "name": "Iphone 2",
+      "flow": "xtls-rprx-vision",
+      "createdAt": "2026-12-11T12:30:16.515Z",
+      "enabled": true
     }
   }
 }
