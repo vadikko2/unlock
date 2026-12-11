@@ -111,9 +111,11 @@ def add_client(wg_json: Path, name: str) -> dict:
                 datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]
                 + "Z"
             )
+            client_id = str(uuid.uuid4())
+            label = (name or "").strip() or "client"
             client = {
-                "id": str(uuid.uuid4()),
-                "name": name,
+                "id": client_id,
+                "name": f"{label}-{client_id}",
                 "address": addr,
                 "privateKey": priv,
                 "publicKey": pub,

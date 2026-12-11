@@ -41,14 +41,6 @@ def share_link(client: dict, cfg: dict) -> str:
     return f"vless://{client['id']}@{host}:{port}?{query}#{name}"
 
 
-class NameTaken(Exception):
-    """A VLESS client with this name already exists, ignoring case."""
-
-    def __init__(self, name: str):
-        self.name = name
-        super().__init__(name)
-
-
 def _write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(mode=0o755, exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
@@ -58,19 +50,14 @@ def _write_json(path: Path, data: dict) -> None:
     os.chmod(path, 0o600)
 
 
-def name_taken(clients: dict, name: str) -> bool:
-    """Xray compares client names case-insensitively, so iPhone and iphone collide."""
-    key = name.strip().casefold()
-    if not key:
-        return False
-    return any(str(c.get("name") or "").strip().casefold() == key for c in clients.values())
+def unique_name(label: str, seed: str) -> str:
+    """Human label plus a UUID seed so Xray emails never collide case-insensitively."""
+    base = label.strip() or "vless"
+    return f"{base}-{seed}"
 
 
 def add_client(path: Path, name: str) -> dict:
-    """Append one VLESS client. Re-reads the file under an exclusive flock.
-
-    Refuses a name that already exists, ignoring case, before anything is written.
-    """
+    """Append one VLESS client. Re-reads the file under an exclusive flock."""
     name = name.strip()
     if not name:
         raise ValueError("пустое имя")
@@ -84,14 +71,13 @@ def add_client(path: Path, name: str) -> dict:
             else:
                 data = {"clients": {}}
             clients = data.setdefault("clients", {})
-            if name_taken(clients, name):
-                raise NameTaken(name)
             now = (
                 datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
             )
+            client_id = str(uuid.uuid4())
             client = {
-                "id": str(uuid.uuid4()),
-                "name": name,
+                "id": client_id,
+                "name": unique_name(name, client_id),
                 "flow": "xtls-rprx-vision",
                 "createdAt": now,
                 "enabled": True,
