@@ -261,8 +261,6 @@ def proxy_help_text(cfg: dict) -> str:
     )
 
 
-SYNC_HINT = "Чтобы конфиг пережил следующий деплой, нажми «Синхронизировать с git»."
-
 VLESS_APPS = (
     "\n\nПриложения:\n"
     'iPhone — <a href="https://apps.apple.com/app/v2box-v2ray-client/id6446814690">V2Box</a>\n'
@@ -286,23 +284,58 @@ def _name_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-async def issue_vless(message: Message, name: str, cfg: dict) -> None:
+def _sync_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="Синхронизировать с git", callback_data="sync_git")]
+        ]
+    )
+
+
+def _user_label(user) -> str:
+    if not user:
+        return "неизвестно"
+    name = user.full_name or ""
+    if user.username:
+        login = f"@{user.username}"
+    else:
+        login = f"id {user.id}"
+    return f"{name} ({login})".strip()
+
+
+async def _notify_config_created(
+    bot, store: access.Store, user, *, kind: str, label: str
+) -> None:
+    owners = await asyncio.to_thread(store.admin_chat_ids)
+    if not owners:
+        return
+    text = (
+        f"Новый конфиг {html.escape(kind)}.\n"
+        f"Кто: {html.escape(_user_label(user))}\n"
+        f"Имя: {html.escape(label)}\n"
+        "Нужно синхронизировать с git."
+    )
+    for owner_chat in owners:
+        try:
+            await bot.send_message(owner_chat, text, reply_markup=_sync_keyboard())
+        except Exception:  # noqa: BLE001
+            log.exception("failed to notify owner chat=%s about config", owner_chat)
+
+
+async def issue_vless(message: Message, name: str, cfg: dict, store: access.Store) -> None:
     path = Path(cfg["VLESS_CLIENTS_PATH"])
     try:
         client = await asyncio.to_thread(vless.add_client, path, name)
         link = vless.share_link(client, cfg)
     except Exception as e:  # noqa: BLE001
         log.exception("vless add_client failed")
-        await message.answer(f"❌ Не удалось создать VLESS: {e}")
+        await message.answer("❌ Не удалось создать VLESS.")
         return
     try:
         await asyncio.to_thread(vless.render, cfg)
     except Exception as e:  # noqa: BLE001
         log.exception("vless render failed")
-        await message.answer(
-            f"❌ Клиент записан, но конфиг Xray не собрался: {e}\n"
-            f"<code>{html.escape(link)}</code>"
-        )
+        await message.answer("❌ Не удалось создать VLESS.")
         return
 
     label = client.get("name") or name
@@ -315,48 +348,39 @@ async def issue_vless(message: Message, name: str, cfg: dict) -> None:
         BufferedInputFile(qr.make_qr_png(link), filename=f"{fname}.png"),
         caption="QR — отсканируй в V2Box",
     )
-    ok, note = await wg_reload.apply_xray_user(client, cfg)
+    ok, _note = await wg_reload.apply_xray_user(client, cfg)
     if ok:
-        extra = f"\n({html.escape(note)})" if note else ""
-        await message.answer(
-            "✅ Готово, можно подключаться." + extra + "\n" + SYNC_HINT,
-            reply_markup=keyboard_for(message.from_user, cfg),
+        await message.answer("✅ Готово.", reply_markup=keyboard_for(message.from_user, cfg))
+        await _notify_config_created(
+            message.bot, store, message.from_user, kind="VLESS", label=label
         )
     else:
-        await message.answer(
-            f"⚠️ Клиент записан, но Xray его не принял: {html.escape(note)}\n"
-            "Перезапусти вручную: docker restart xray\n" + SYNC_HINT,
-            reply_markup=keyboard_for(message.from_user, cfg),
-        )
+        log.error("vless apply failed for %s", label)
+        await message.answer("❌ Не удалось применить VLESS.")
 
 
-async def issue_config(message: Message, name: str, cfg: dict) -> None:
+async def issue_config(message: Message, name: str, cfg: dict, store: access.Store) -> None:
     try:
         result = await amnezia.create_via_panel(cfg, name)
     except Exception as e:  # noqa: BLE001
         log.exception("amnezia panel create failed")
-        await message.answer(f"❌ Не удалось создать конфиг: {e}")
+        await message.answer("❌ Не удалось создать конфиг.")
         return
 
     conf = result["conf"]
     label = result.get("name") or name
-    address = result["client"].get("address") or ""
     fname = safe_filename(label)
     await message.answer_document(
         BufferedInputFile(conf.encode("utf-8"), filename=f"{fname}.conf"),
-        caption=(
-            f"Конфиг «{html.escape(label)}»"
-            + (f" · {html.escape(str(address))}" if address else "")
-            + AMNEZIA_APPS
-        ),
+        caption=f"Конфиг «{html.escape(label)}»{AMNEZIA_APPS}",
     )
     await message.answer_photo(
         BufferedInputFile(qr.make_qr_png(conf), filename=f"{fname}.png"),
         caption="QR — отсканируй в Amnezia",
     )
-    await message.answer(
-        "✅ Готово, пир активен — можно подключаться.\n" + SYNC_HINT,
-        reply_markup=keyboard_for(message.from_user, cfg),
+    await message.answer("✅ Готово.", reply_markup=keyboard_for(message.from_user, cfg))
+    await _notify_config_created(
+        message.bot, store, message.from_user, kind="Amnezia", label=label
     )
 
 
@@ -510,9 +534,9 @@ def build_router(cfg: dict, store: access.Store) -> Router:
             await message.answer("Имя пустое. Нажми кнопку конфига ещё раз.")
             return
         if data.get("kind") == "vless":
-            await issue_vless(message, name, cfg)
+            await issue_vless(message, name, cfg, store)
         else:
-            await issue_config(message, name, cfg)
+            await issue_config(message, name, cfg, store)
 
     @router.callback_query(F.data == "cancel_name")
     async def on_cancel_name(cb: CallbackQuery, state: FSMContext):
