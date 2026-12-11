@@ -20,6 +20,13 @@
       "flow": "xtls-rprx-vision",
       "createdAt": "2026-12-11T11:13:30.376Z",
       "enabled": true
+    },
+    "f6232043-d434-4e05-9852-e467e99c1d08": {
+      "id": "f6232043-d434-4e05-9852-e467e99c1d08",
+      "name": "Test2",
+      "flow": "xtls-rprx-vision",
+      "createdAt": "2026-12-11T11:35:35.987Z",
+      "enabled": true
     }
   }
 }
