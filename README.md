@@ -2,7 +2,7 @@
 
 Personal VPN (AmneziaWG) and a shared HTTP proxy (GOST) for Cursor, Claude Code, Codex and other AI agents. The VDS may be on 62yun or Timeweb; DNS for the domain always lives in Timeweb.
 
-Everything runs in Docker Compose. The single source of truth for VPN peers is `amnezia/wireguard/wg0.json`, so configs survive a server rebuild. Deployment is automatic on push to `master`.
+Everything runs in Docker Compose. Amnezia peers live in `amnezia/wireguard/wg0.json`, VLESS clients in `xray/clients.json`. The REALITY private key stays in GitHub secrets and is written to `.env` on deploy. Deployment is automatic on push to `master`.
 
 ---
 
@@ -12,9 +12,10 @@ The stack is in `docker-compose.yml` and runs on the server in `/opt/unlock`:
 
 1. **`amnezia-wg-easy`** — WireGuard with Amnezia obfuscation (UDP `443`) and a web UI (TCP `51822`). Mounts `./amnezia/wireguard`, which holds `wg0.json`.
 2. **`http-proxy`** — a shared GOST proxy (TCP `1080`) with basic auth that tunnels Cursor, Claude Code, Codex and any other agent.
-3. **`tg-bot`** — a whitelist-only Telegram bot that issues new AmneziaWG configs (file + QR) and reports VPN status.
+3. **`xray`** — VLESS + REALITY on TCP `443` (Amnezia keeps UDP `443`). `xray/clients.json` is the client list; `xray/config.json` is rendered on the server and is not committed.
+4. **`tg-bot`** — a whitelist-only Telegram bot that issues AmneziaWG and VLESS configs and reports VPN status.
 
-The repository is **private**: `wg0.json` contains client private keys.
+The repository is **private**: `wg0.json` contains client private keys, and `xray/clients.json` contains VLESS UUIDs.
 
 ---
 
@@ -23,8 +24,8 @@ The repository is **private**: `wg0.json` contains client private keys.
 1. **Server:** a clean Ubuntu VDS. Install Docker and Compose, add your key and the public key from `.deploy-keys/gha_deploy.pub` to `/root/.ssh/authorized_keys`. On 62yun the root password is taken once from the panel, then key-only; the NIC there is `ens192`, not `eth0`.
 2. **DNS:** an A record for `DOMAIN` in Timeweb pointing at the server's IPv4 (TTL `300`, no Cloudflare proxy). The VDS host and the DNS host can differ.
 3. **GitHub Secrets & Variables:**
-   - **Secrets:** `DEPLOY_HOST` (server IP), `DEPLOY_USER` (`root`), `DEPLOY_SSH_KEY` (deploy private key), `TG_BOT_TOKEN` (Telegram bot token from `@BotFather`), `TG_GITHUB_TOKEN` (optional — fine-grained PAT with `contents: write` **and** `pull-requests: write` on this repo, so the bot opens a PR with new peers).
-   - **Variables:** `WG_HOST` (domain), `AMNEZIA_PASSWORD` (panel password), `PROXY_USER` / `PROXY_PASSWORD` (proxy login/password), `PROXY_PORT` (`1080`), `WG_PORT` (`443`), `AMNEZIA_UI_PORT` (`51822`), `AMNEZIA_LANGUAGE` (`ru`), `TG_WHITELIST` (comma-separated Telegram usernames/ids, e.g. `vadkoz`), `TG_GITHUB_REPO` (e.g. `owner/repo`), `TG_GITHUB_BRANCH` (`master`).
+   - **Secrets:** `DEPLOY_HOST` (server IP), `DEPLOY_USER` (`root`), `DEPLOY_SSH_KEY` (deploy private key), `TG_BOT_TOKEN` (Telegram bot token from `@BotFather`), `TG_GITHUB_TOKEN` (optional — fine-grained PAT with `contents: write` **and** `pull-requests: write` on this repo, so the bot opens a PR with new peers), `VLESS_UUID`, `VLESS_PRIVATE_KEY`, `VLESS_PUBLIC_KEY`.
+   - **Variables:** `WG_HOST` (domain), `AMNEZIA_PASSWORD` (panel password), `PROXY_USER` / `PROXY_PASSWORD` (proxy login/password), `PROXY_PORT` (`1080`), `WG_PORT` (`443`), `AMNEZIA_UI_PORT` (`51822`), `AMNEZIA_LANGUAGE` (`ru`), `TG_WHITELIST` (comma-separated Telegram usernames/ids, e.g. `vadkoz`), `TG_GITHUB_REPO` (e.g. `owner/repo`), `TG_GITHUB_BRANCH` (`master`), `VLESS_PORT` (`443`), `VLESS_SHORT_ID`, `VLESS_SNI`, `VLESS_DEST`.
 4. **Run:** push to `master` generates `.env` from the GitHub variables/secrets, syncs files and starts the stack. Locally: `cp .env.example .env && docker compose up -d`.
 
 ---
@@ -48,10 +49,11 @@ Don't create peers through the web panel.
 
 A whitelist-only bot (the `tg-bot` service) issues new AmneziaWG configs and reports status. Send `/start`, then:
 
-- **Получить конфиг** — asks for a device name, creates a new peer in `wg0.json` (single-writer `flock`, file re-read from disk each time), sends the `.conf` plus a scannable QR, then restarts `amnezia-wg-easy` to apply the peer (wg-easy loads `wg0.json` only at startup — no live watcher) and returns to the main menu.
-- **Статус** — composite check: `wg0.json` client count, panel reachability, online devices (handshake < 2 min via the wg-easy API) and the proxy egress IP.
+- **Конфиг Amnezia** — asks for a device name, creates a new peer in `wg0.json` (single-writer `flock`, file re-read from disk each time), sends the `.conf` plus a scannable QR, then restarts `amnezia-wg-easy` to apply the peer (wg-easy loads `wg0.json` only at startup — no live watcher).
+- **Конфиг VLESS** — asks for a device name, appends a UUID to `xray/clients.json`, re-renders `config.json`, restarts `xray`, and sends a `vless://` link plus a QR for V2Box.
+- **Статус** — composite check: `wg0.json` client count, panel reachability, online devices (handshake < 2 min via the wg-easy API), VLESS client count and whether Xray is listening, and the proxy egress IP.
 - **Подключиться к proxy** — sends the proxy URL and setup snippets for Claude Code, Codex and Cursor.
-- **Синхронизировать с git** — on demand: pulls latest master, layers the bot's new configs on top and opens a **PR** against master. Needs `TG_GITHUB_TOKEN` (fine-grained PAT with `contents: write` **and** `pull-requests: write`); on failure it deletes the temporary branch and reports why.
+- **Синхронизировать с git** — on demand: pulls latest master, layers the bot's new Amnezia peers and VLESS clients on top and opens a **PR** against master. Needs `TG_GITHUB_TOKEN` (fine-grained PAT with `contents: write` **and** `pull-requests: write`); on failure it deletes the temporary branch and reports why. Until that PR is merged, the next deploy restores the client list from `master`.
 
 Access control is `TG_WHITELIST` (usernames without `@`, or numeric ids, comma-separated); everyone else is ignored.
 

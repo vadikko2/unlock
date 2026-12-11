@@ -1,8 +1,8 @@
-"""Sync the server's wg0.json back to GitHub as a pull request.
+"""Sync server configs back to GitHub as a pull request.
 
-Flow (per request): pull the latest master, layer the bot's new configs on top,
-open a PR against master. Implemented with the GitHub REST API — no git binary
-or clone inside the container.
+Flow (per request): pull the latest master, layer the bot's new Amnezia peers
+and VLESS clients on top, open a PR against master. Implemented with the
+GitHub REST API — no git binary or clone inside the container.
 
 Required fine-grained PAT permissions on the repo:
   * Contents: Read and write
@@ -21,6 +21,7 @@ from pathlib import Path
 import httpx
 
 GIT_WG_PATH = "amnezia/wireguard/wg0.json"
+GIT_VLESS_PATH = "xray/clients.json"
 API = "https://api.github.com"
 
 
@@ -55,7 +56,9 @@ def _merge(master: dict, local: dict) -> tuple[dict, int]:
     return merged, added
 
 
-async def _delete_branch(client, repo: str, branch: str, headers: dict) -> None:
+async def _delete_branch(client, repo: str, branch: str | None, headers: dict) -> None:
+    if not branch:
+        return
     try:
         await client.delete(
             f"{API}/repos/{repo}/git/refs/heads/{branch}", headers=headers
@@ -71,6 +74,43 @@ def _err_msg(status: int, text: str) -> str:
     return msg
 
 
+def _read_local(path: Path) -> dict | None:
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+async def _get_json(client, repo: str, path: str, branch: str, headers: dict, *, allow_missing: bool = False):
+    """Return (sha, data). A missing file is (None, {"clients": {}}) when allowed."""
+    fr = await client.get(
+        f"{API}/repos/{repo}/contents/{path}",
+        headers=headers,
+        params={"ref": branch},
+    )
+    if fr.status_code == 404 and allow_missing:
+        return None, {"clients": {}}
+    fr.raise_for_status()
+    body = fr.json()
+    data = json.loads(base64.b64decode(body["content"]).decode("utf-8"))
+    return body["sha"], data
+
+
+async def _put_json(client, repo: str, path: str, branch: str, headers: dict, sha, data: dict, message: str) -> None:
+    payload: dict = {
+        "message": message,
+        "content": _b64(data),
+        "branch": branch,
+    }
+    if sha:
+        payload["sha"] = sha
+    cu = await client.put(
+        f"{API}/repos/{repo}/contents/{path}",
+        headers=headers,
+        json=payload,
+    )
+    cu.raise_for_status()
+
+
 async def sync(cfg: dict) -> tuple[bool, str]:
     token = (cfg.get("TG_GITHUB_TOKEN") or "").strip()
     repo = (cfg.get("TG_GITHUB_REPO") or "").strip()
@@ -78,41 +118,44 @@ async def sync(cfg: dict) -> tuple[bool, str]:
         return False, "не заданы TG_GITHUB_TOKEN / TG_GITHUB_REPO"
 
     branch = cfg.get("TG_GITHUB_BRANCH") or "master"
-    local = Path(cfg["WG_JSON_PATH"])
     try:
-        local_data = json.loads(local.read_text(encoding="utf-8"))
-    except OSError as e:
+        local_wg = _read_local(Path(cfg["WG_JSON_PATH"]))
+    except (OSError, json.JSONDecodeError) as e:
         return False, f"не прочитал wg0.json: {e}"
+    if local_wg is None:
+        return False, "не нашёл wg0.json"
+
+    vless_path = Path(cfg.get("VLESS_CLIENTS_PATH") or "/opt/unlock/xray/clients.json")
+    try:
+        local_vless = _read_local(vless_path)
+    except (OSError, json.JSONDecodeError) as e:
+        return False, f"не прочитал clients.json: {e}"
 
     headers = _headers(token)
     new_branch: str | None = None
     async with httpx.AsyncClient(timeout=30) as c:
         try:
-            # 1. pull latest master (head sha + current wg0.json)
             ref = await c.get(
                 f"{API}/repos/{repo}/git/ref/heads/{branch}", headers=headers
             )
             ref.raise_for_status()
             master_head = ref.json()["object"]["sha"]
 
-            fr = await c.get(
-                f"{API}/repos/{repo}/contents/{GIT_WG_PATH}",
-                headers=headers,
-                params={"ref": branch},
-            )
-            fr.raise_for_status()
-            master_file = fr.json()
-            master_sha = master_file["sha"]
-            master_data = json.loads(
-                base64.b64decode(master_file["content"]).decode("utf-8")
-            )
+            wg_sha, master_wg = await _get_json(c, repo, GIT_WG_PATH, branch, headers)
+            merged_wg, wg_added = _merge(master_wg, local_wg)
 
-            # 2. layer the bot's configs on top of master
-            merged, added = _merge(master_data, local_data)
-            if added == 0:
+            vless_added = 0
+            vless_sha = None
+            merged_vless = None
+            if local_vless is not None:
+                vless_sha, master_vless = await _get_json(
+                    c, repo, GIT_VLESS_PATH, branch, headers, allow_missing=True
+                )
+                merged_vless, vless_added = _merge(master_vless, local_vless)
+
+            if wg_added == 0 and vless_added == 0:
                 return True, "изменений нет — PR не нужен"
 
-            # 3. new branch from master
             stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
             new_branch = f"tg-bot/{stamp}"
             nb = await c.post(
@@ -122,28 +165,29 @@ async def sync(cfg: dict) -> tuple[bool, str]:
             )
             nb.raise_for_status()
 
-            # 4. commit wg0.json onto the branch
-            cu = await c.put(
-                f"{API}/repos/{repo}/contents/{GIT_WG_PATH}",
-                headers=headers,
-                json={
-                    "message": f"feat: tg-bot — {added} new client(s)",
-                    "content": _b64(merged),
-                    "sha": master_sha,
-                    "branch": new_branch,
-                },
-            )
-            cu.raise_for_status()
+            parts: list[str] = []
+            if wg_added:
+                await _put_json(
+                    c, repo, GIT_WG_PATH, new_branch, headers, wg_sha, merged_wg,
+                    f"feat: tg-bot — {wg_added} Amnezia client(s)",
+                )
+                parts.append(f"{wg_added} Amnezia")
+            if vless_added and merged_vless is not None:
+                await _put_json(
+                    c, repo, GIT_VLESS_PATH, new_branch, headers, vless_sha, merged_vless,
+                    f"feat: tg-bot — {vless_added} VLESS client(s)",
+                )
+                parts.append(f"{vless_added} VLESS")
 
-            # 5. open the PR
+            summary = ", ".join(parts)
             pr = await c.post(
                 f"{API}/repos/{repo}/pulls",
                 headers=headers,
                 json={
-                    "title": f"tg-bot: add {added} VPN config(s)",
+                    "title": f"tg-bot: add {summary}",
                     "head": new_branch,
                     "base": branch,
-                    "body": "Новые пиры, добавленные через tg-бота.",
+                    "body": "Новые конфиги, добавленные через tg-бота.",
                 },
             )
             pr.raise_for_status()

@@ -23,7 +23,7 @@ jobs:
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
           port: 22
-          source: "docker-compose.yml,amnezia/,bot/,.env.example"
+          source: "docker-compose.yml,amnezia/,bot/,scripts/render-xray-config.py,xray/clients.json,.env.example"
           target: /opt/unlock
           overwrite: true
 
@@ -43,12 +43,19 @@ jobs:
           TG_GITHUB_TOKEN: ${{ secrets.TG_GITHUB_TOKEN }}
           TG_GITHUB_REPO: ${{ vars.TG_GITHUB_REPO || '' }}
           TG_GITHUB_BRANCH: ${{ vars.TG_GITHUB_BRANCH || 'master' }}
+          VLESS_PORT: ${{ vars.VLESS_PORT || '443' }}
+          VLESS_UUID: ${{ secrets.VLESS_UUID }}
+          VLESS_PRIVATE_KEY: ${{ secrets.VLESS_PRIVATE_KEY }}
+          VLESS_PUBLIC_KEY: ${{ secrets.VLESS_PUBLIC_KEY }}
+          VLESS_SHORT_ID: ${{ vars.VLESS_SHORT_ID }}
+          VLESS_SNI: ${{ vars.VLESS_SNI || 'www.microsoft.com' }}
+          VLESS_DEST: ${{ vars.VLESS_DEST || 'www.microsoft.com:443' }}
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
           port: 22
-          envs: WG_HOST,WG_PORT,AMNEZIA_UI_PORT,AMNEZIA_LANGUAGE,AMNEZIA_PASSWORD,PROXY_USER,PROXY_PASSWORD,PROXY_PORT,TG_BOT_TOKEN,TG_WHITELIST,TG_GITHUB_TOKEN,TG_GITHUB_REPO,TG_GITHUB_BRANCH
+          envs: WG_HOST,WG_PORT,AMNEZIA_UI_PORT,AMNEZIA_LANGUAGE,AMNEZIA_PASSWORD,PROXY_USER,PROXY_PASSWORD,PROXY_PORT,TG_BOT_TOKEN,TG_WHITELIST,TG_GITHUB_TOKEN,TG_GITHUB_REPO,TG_GITHUB_BRANCH,VLESS_PORT,VLESS_UUID,VLESS_PRIVATE_KEY,VLESS_PUBLIC_KEY,VLESS_SHORT_ID,VLESS_SNI,VLESS_DEST
           script: |
             set -euo pipefail
             cd /opt/unlock
@@ -57,13 +64,20 @@ jobs:
               "$WG_HOST" "$WG_PORT" "$AMNEZIA_LANGUAGE" "$AMNEZIA_UI_PORT" "$AMNEZIA_PASSWORD" "$PROXY_PORT" "$PROXY_USER" "$PROXY_PASSWORD" > .env
             printf "TG_BOT_TOKEN=%s\nTG_WHITELIST=%s\nTG_GITHUB_TOKEN=%s\nTG_GITHUB_REPO=%s\nTG_GITHUB_BRANCH=%s\n" \
               "$TG_BOT_TOKEN" "$TG_WHITELIST" "$TG_GITHUB_TOKEN" "$TG_GITHUB_REPO" "$TG_GITHUB_BRANCH" >> .env
+            printf "VLESS_PORT=%s\nVLESS_UUID=%s\nVLESS_PRIVATE_KEY=%s\nVLESS_PUBLIC_KEY=%s\nVLESS_SHORT_ID=%s\nVLESS_SNI=%s\nVLESS_DEST=%s\n" \
+              "$VLESS_PORT" "$VLESS_UUID" "$VLESS_PRIVATE_KEY" "$VLESS_PUBLIC_KEY" "$VLESS_SHORT_ID" "$VLESS_SNI" "$VLESS_DEST" >> .env
             chmod 600 .env
+            test -f xray/clients.json
+            chmod 600 xray/clients.json
+            python3 scripts/render-xray-config.py
             mkdir -p amnezia/wireguard
             chmod 700 amnezia/wireguard
             chmod 600 amnezia/wireguard/wg0.json 2>/dev/null || true
             docker compose pull http-proxy || true
             docker compose up -d --build --remove-orphans
+            docker compose restart xray
             docker compose ps
             docker exec amnezia-wg-easy wg show | grep -c '^peer:' || true
             docker compose logs --tail 30 amnezia-wg-easy
             docker compose logs --tail 20 http-proxy
+            docker compose logs --tail 20 xray

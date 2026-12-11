@@ -1,0 +1,11 @@
+{
+  "clients": {
+    "b94c2375-8e60-4491-9d47-79a02c22acd2": {
+      "id": "b94c2375-8e60-4491-9d47-79a02c22acd2",
+      "name": "iphone",
+      "flow": "xtls-rprx-vision",
+      "createdAt": "2026-12-11T11:00:43.000Z",
+      "enabled": true
+    }
+  }
+}

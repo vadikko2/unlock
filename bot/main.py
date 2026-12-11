@@ -1,4 +1,4 @@
-"""Telegram bot for the unlock VPN: issue AmneziaWG configs + report status.
+"""Telegram bot for the unlock VPN: AmneziaWG and VLESS configs, plus status.
 
 Whitelist-only. Runs with long polling, no webhook.
 """
@@ -29,6 +29,7 @@ import git_sync
 import qr
 import reload as wg_reload
 import status as status_mod
+import vless
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
@@ -50,6 +51,14 @@ def load_cfg() -> dict:
         "PROXY_PASSWORD": os.environ.get("PROXY_PASSWORD", ""),
         "PROXY_PORT": os.environ.get("PROXY_PORT", "1080"),
         "AMNEZIA_PASSWORD": os.environ.get("AMNEZIA_PASSWORD", ""),
+        "VLESS_PORT": os.environ.get("VLESS_PORT", "443"),
+        "VLESS_PUBLIC_KEY": os.environ.get("VLESS_PUBLIC_KEY", ""),
+        "VLESS_SHORT_ID": os.environ.get("VLESS_SHORT_ID", ""),
+        "VLESS_SNI": os.environ.get("VLESS_SNI", "www.microsoft.com"),
+        "VLESS_CLIENTS_PATH": os.environ.get(
+            "VLESS_CLIENTS_PATH", "/opt/unlock/xray/clients.json"
+        ),
+        "UNLOCK_ROOT": os.environ.get("UNLOCK_ROOT", "/opt/unlock"),
         "values": {
             "WG_HOST": os.environ["WG_HOST"],
             "WG_PORT": os.environ.get("WG_PORT", "443"),
@@ -98,7 +107,8 @@ def safe_filename(name: str) -> str:
 def main_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="Получить конфиг", callback_data="get_config")],
+            [InlineKeyboardButton(text="Конфиг Amnezia", callback_data="get_amnezia")],
+            [InlineKeyboardButton(text="Конфиг VLESS", callback_data="get_vless")],
             [InlineKeyboardButton(text="Статус", callback_data="status")],
             [InlineKeyboardButton(text="Подключиться к proxy", callback_data="proxy_help")],
             [InlineKeyboardButton(text="Синхронизировать с git", callback_data="sync_git")],
@@ -136,6 +146,51 @@ def proxy_help_text(cfg: dict) -> str:
     )
 
 
+SYNC_HINT = "Чтобы конфиг пережил следующий деплой, нажми «Синхронизировать с git»."
+
+
+async def issue_vless(message: Message, name: str, cfg: dict) -> None:
+    path = Path(cfg["VLESS_CLIENTS_PATH"])
+    try:
+        client = await asyncio.to_thread(vless.add_client, path, name)
+        link = vless.share_link(client, cfg)
+    except Exception as e:  # noqa: BLE001
+        log.exception("vless add_client failed")
+        await message.answer(f"❌ Не удалось создать VLESS: {e}")
+        return
+    try:
+        await asyncio.to_thread(vless.render, cfg)
+    except Exception as e:  # noqa: BLE001
+        log.exception("vless render failed")
+        await message.answer(
+            f"❌ Клиент записан, но конфиг Xray не собрался: {e}\n"
+            f"<code>{html.escape(link)}</code>"
+        )
+        return
+
+    fname = safe_filename(name)
+    await message.answer(
+        f"VLESS «{html.escape(name)}»\n<code>{html.escape(link)}</code>"
+    )
+    await message.answer_photo(
+        BufferedInputFile(qr.make_qr_png(link), filename=f"{fname}.png"),
+        caption="QR — отсканируй в V2Box",
+    )
+    await message.answer("Перезапускаю VLESS, чтобы применить клиента…")
+    ok, note = await wg_reload.reload_xray()
+    if ok:
+        await message.answer(
+            "✅ Готово, можно подключаться.\n" + SYNC_HINT,
+            reply_markup=main_keyboard(),
+        )
+    else:
+        await message.answer(
+            f"⚠️ Клиент записан, но Xray не перезапустился: {note}\n"
+            "Перезапусти вручную: docker restart xray\n" + SYNC_HINT,
+            reply_markup=main_keyboard(),
+        )
+
+
 async def issue_config(message: Message, name: str, cfg: dict) -> None:
     wg_json = Path(cfg["WG_JSON_PATH"])
     try:
@@ -159,7 +214,7 @@ async def issue_config(message: Message, name: str, cfg: dict) -> None:
     ok, note = await wg_reload.reload_wg()
     if ok:
         await message.answer(
-            "✅ Готово, пир активен — можно подключаться.",
+            "✅ Готово, пир активен — можно подключаться.\n" + SYNC_HINT,
             reply_markup=main_keyboard(),
         )
     else:
@@ -181,26 +236,36 @@ def build_router(cfg: dict) -> Router:
     @router.message(CommandStart())
     async def on_start(message: Message):
         await message.answer(
-            "Привет! Я выдаю AmneziaWG-конфиги и показываю статус VPN.\n\n"
-            "«Получить конфиг» — новый конфиг (файл + QR), спрошу имя устройства.\n"
-            "«Синхронизировать с git» — записать wg0.json в репозиторий.",
+            "Привет! Я выдаю конфиги Amnezia и VLESS и показываю статус VPN.\n\n"
+            "«Конфиг Amnezia» — файл и QR для AmneziaWG.\n"
+            "«Конфиг VLESS» — ссылка и QR для V2Box.\n"
+            "«Синхронизировать с git» — сохранить новые конфиги в репозиторий.",
             reply_markup=kb,
         )
 
-    @router.callback_query(F.data == "get_config")
-    async def on_get_config(cb: CallbackQuery, state: FSMContext):
+    async def ask_name(cb: CallbackQuery, state: FSMContext, kind: str) -> None:
         await cb.answer()
         if not cb.message:
             return
         await state.set_state(ConfigForm.name)
+        await state.update_data(kind=kind)
+        label = "Amnezia" if kind == "amnezia" else "VLESS"
         await cb.message.answer(
-            "Как назвать устройство? Пришли имя текстом.",
+            f"Как назвать устройство для {label}? Пришли имя текстом.",
             reply_markup=InlineKeyboardMarkup(
                 inline_keyboard=[
                     [InlineKeyboardButton(text="Отмена", callback_data="cancel_name")],
                 ]
             ),
         )
+
+    @router.callback_query(F.data == "get_amnezia")
+    async def on_get_amnezia(cb: CallbackQuery, state: FSMContext):
+        await ask_name(cb, state, "amnezia")
+
+    @router.callback_query(F.data == "get_vless")
+    async def on_get_vless(cb: CallbackQuery, state: FSMContext):
+        await ask_name(cb, state, "vless")
 
     @router.callback_query(F.data == "status")
     async def on_status(cb: CallbackQuery):
@@ -215,7 +280,7 @@ def build_router(cfg: dict) -> Router:
         await cb.answer()
         if not cb.message:
             return
-        await cb.message.answer("Синхронизирую wg0.json в git…")
+        await cb.message.answer("Синхронизирую конфиги в git…")
         ok, note = await git_sync.sync(cfg)
         await cb.message.answer(("✅ " if ok else "⚠️ ") + note, reply_markup=kb)
 
@@ -228,12 +293,16 @@ def build_router(cfg: dict) -> Router:
 
     @router.message(ConfigForm.name, F.text)
     async def on_name(message: Message, state: FSMContext):
+        data = await state.get_data()
         await state.clear()
         name = (message.text or "").strip()[:50]
         if not name:
-            await message.answer("Имя пустое. Нажми «Получить конфиг» ещё раз.")
+            await message.answer("Имя пустое. Нажми кнопку конфига ещё раз.")
             return
-        await issue_config(message, name, cfg)
+        if data.get("kind") == "vless":
+            await issue_vless(message, name, cfg)
+        else:
+            await issue_config(message, name, cfg)
 
     @router.callback_query(F.data == "cancel_name")
     async def on_cancel_name(cb: CallbackQuery, state: FSMContext):
@@ -247,7 +316,7 @@ def build_router(cfg: dict) -> Router:
         if (message.text or "").startswith("/"):
             return
         await message.answer(
-            "Нажми «Получить конфиг», чтобы создать конфиг.",
+            "Нажми «Конфиг Amnezia» или «Конфиг VLESS».",
             reply_markup=kb,
         )
 

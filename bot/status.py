@@ -8,6 +8,7 @@ first and reuse the session cookie for the client list.
 """
 from __future__ import annotations
 
+import asyncio
 import html
 import json
 from datetime import datetime, timezone
@@ -79,6 +80,20 @@ async def _proxy_egress(cfg: dict) -> str | None:
         return f"❌ {type(e).__name__}"
 
 
+async def _xray_up(cfg: dict) -> bool:
+    port = int(cfg.get("VLESS_PORT") or 443)
+    try:
+        _, writer = await asyncio.wait_for(asyncio.open_connection("xray", port), timeout=3)
+    except Exception:  # noqa: BLE001
+        return False
+    writer.close()
+    try:
+        await writer.wait_closed()
+    except Exception:  # noqa: BLE001
+        pass
+    return True
+
+
 async def build_status(cfg: dict) -> str:
     lines: list[str] = []
 
@@ -100,6 +115,17 @@ async def build_status(cfg: dict) -> str:
         lines.append("🔌 Онлайн-устройства: н/д (API не отдал данные)")
     else:
         lines.append(f"🔌 Онлайн (handshake ≤ 2 мин): {active} из {total}")
+
+    vless_path = Path(cfg.get("VLESS_CLIENTS_PATH") or "/opt/unlock/xray/clients.json")
+    try:
+        vless = json.loads(vless_path.read_text(encoding="utf-8"))
+        vless_clients = vless.get("clients") or {}
+        vless_on = sum(1 for c in vless_clients.values() if c.get("enabled", True))
+        listening = await _xray_up(cfg)
+        mark = "✅ слушает" if listening else "❌ не слушает"
+        lines.append(f"📄 VLESS: {vless_on} клиентов, {mark}")
+    except Exception as e:  # noqa: BLE001
+        lines.append(f"📄 VLESS: ❌ {html.escape(str(e))}")
 
     ip = await _proxy_egress(cfg)
     if ip is None:

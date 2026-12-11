@@ -16,17 +16,27 @@ import docker
 log = logging.getLogger("tg-bot")
 
 WG_CONTAINER = "amnezia-wg-easy"
+XRAY_CONTAINER = "xray"
 
 
-def _restart_sync() -> None:
+def _restart_sync(name: str) -> None:
     client = docker.from_env()
-    client.containers.get(WG_CONTAINER).restart()
+    client.containers.get(name).restart()
 
 
 async def reload_wg() -> tuple[bool, str]:
     try:
-        await asyncio.to_thread(_restart_sync)
+        await asyncio.to_thread(_restart_sync, WG_CONTAINER)
         return True, ""
     except Exception as e:  # noqa: BLE001
         log.exception("wg reload failed")
+        return False, str(e)
+
+
+async def reload_xray() -> tuple[bool, str]:
+    try:
+        await asyncio.to_thread(_restart_sync, XRAY_CONTAINER)
+        return True, ""
+    except Exception as e:  # noqa: BLE001
+        log.exception("xray reload failed")
         return False, str(e)

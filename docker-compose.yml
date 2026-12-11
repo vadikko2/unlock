@@ -1,7 +1,8 @@
-# AmneziaWG + shared HTTP proxy (GOST) for Cursor, Claude Code and other agents.
+# AmneziaWG + VLESS/REALITY (Xray) + shared HTTP proxy (GOST).
 # Target: VDS with Docker (NOT Timeweb App Platform — see README).
 #
 # Secrets come from .env (copy .env.example → .env). Never commit .env.
+# VLESS listens on TCP 443; AmneziaWG keeps UDP 443. They do not share a socket.
 
 services:
   amnezia-wg-easy:
@@ -72,8 +73,30 @@ services:
       PROXY_PASSWORD: ${PROXY_PASSWORD:-}
       PROXY_PORT: ${PROXY_PORT:-1080}
       AMNEZIA_PASSWORD: ${AMNEZIA_PASSWORD:-}
+      VLESS_PORT: ${VLESS_PORT:-443}
+      VLESS_PUBLIC_KEY: ${VLESS_PUBLIC_KEY:-}
+      VLESS_SHORT_ID: ${VLESS_SHORT_ID:-}
+      VLESS_SNI: ${VLESS_SNI:-www.microsoft.com}
+      VLESS_CLIENTS_PATH: /opt/unlock/xray/clients.json
+      UNLOCK_ROOT: /opt/unlock
     volumes:
       # Shared with amnezia-wg-easy: the bot appends peers to the same wg0.json.
       - ./amnezia/wireguard:/data
-      # To restart amnezia-wg-easy after writing a peer (wg-easy reloads only on start).
+      # VLESS clients + rendered config. The renderer reads .env for the private key.
+      - ./xray:/opt/unlock/xray
+      - ./scripts:/opt/unlock/scripts:ro
+      - ./.env:/opt/unlock/.env:ro
+      # To restart amnezia-wg-easy / xray after writing a client.
       - /var/run/docker.sock:/var/run/docker.sock
+
+  # VLESS + REALITY for networks that drop AmneziaWG (mobile carriers).
+  # config.json is rendered on the host from .env; it holds the private key.
+  xray:
+    image: ghcr.io/xtls/xray-core:26.11.9
+    container_name: xray
+    restart: unless-stopped
+    command: ["run", "-config", "/etc/xray/config.json"]
+    volumes:
+      - ./xray/config.json:/etc/xray/config.json:ro
+    ports:
+      - "${VLESS_PORT:-443}:${VLESS_PORT:-443}/tcp"
