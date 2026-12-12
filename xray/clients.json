@@ -48,6 +48,13 @@
       "flow": "xtls-rprx-vision",
       "createdAt": "2026-12-11T16:10:50.935Z",
       "enabled": true
+    },
+    "36c4bbd8-2aa7-4e49-a1a5-9cb111152399": {
+      "id": "36c4bbd8-2aa7-4e49-a1a5-9cb111152399",
+      "name": "iPhone-36c4bbd8-2aa7-4e49-a1a5-9cb111152399",
+      "flow": "xtls-rprx-vision",
+      "createdAt": "2026-12-12T11:41:12.153Z",
+      "enabled": true
     }
   }
 }
