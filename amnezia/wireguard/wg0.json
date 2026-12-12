@@ -365,6 +365,17 @@
       "createdAt": "2026-12-12T12:32:47.191Z",
       "updatedAt": "2026-12-12T12:32:47.191Z",
       "enabled": true
+    },
+    "2dc6a790-de10-4f7e-b509-53ce2d18716e": {
+      "id": "2dc6a790-de10-4f7e-b509-53ce2d18716e",
+      "name": "id5243707959-Android-e9807c99-c666-47bc-a4d4-18ecdf93f096",
+      "address": "10.9.0.34",
+      "privateKey": "MAsdgEUCAraxzBrV9BwHUu/kdbnz7Xifl7Tput4ewGM=",
+      "publicKey": "dNl6wWjfqKWKmbhu4VEG25VptHD2LKKqpCiRHB7C1nU=",
+      "preSharedKey": "c9Y284SksyUd490eZa5YPXmGLyR66bhoLvduUZdi7/s=",
+      "createdAt": "2026-12-12T12:56:16.790Z",
+      "updatedAt": "2026-12-12T12:56:16.790Z",
+      "enabled": true
     }
   }
 }
