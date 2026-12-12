@@ -599,11 +599,6 @@ def build_router(cfg: dict, mediator) -> Router:
             if await rich.replace(cb.message, card, reply_markup=cb.message.reply_markup):
                 status_ids[chat_id] = current_id
                 return
-        known = status_ids.get(chat_id)
-        if known and known != current_id:
-            if await rich.replace_chat(cb.bot, chat_id, known, card):
-                return
-            status_ids.pop(chat_id, None)
         await _take_menu(cb.message)
         sent = await rich.deliver(cb.message, card, reply_markup=menu_for())
         status_ids[chat_id] = sent.message_id

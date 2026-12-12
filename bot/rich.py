@@ -474,37 +474,6 @@ async def replace(
         return False
 
 
-async def replace_chat(
-    bot: Bot,
-    chat_id: int,
-    message_id: int,
-    card: Card,
-) -> bool:
-    """Rewrite a status bubble by id and leave its keyboard untouched."""
-    try:
-        await bot.edit_message_text(
-            chat_id=chat_id,
-            message_id=message_id,
-            rich_message=card.message,
-            parse_mode=None,
-            link_preview_options=None,
-            disable_web_page_preview=None,
-        )
-        return True
-    except Exception as exc:
-        if "not modified" in str(exc).lower():
-            return True
-        log.warning("rich edit failed: %s", _reason(exc))
-    try:
-        await bot.edit_message_text(card.plain, chat_id=chat_id, message_id=message_id)
-        return True
-    except Exception as exc:
-        if "not modified" in str(exc).lower():
-            return True
-        log.warning("text edit failed: %s", _reason(exc))
-        return False
-
-
 async def try_answer(
     message: Message,
     card: Card,
