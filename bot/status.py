@@ -93,9 +93,12 @@ async def _xray_up(cfg: dict) -> bool:
     return True
 
 
-async def collect(cfg: dict) -> list[tuple[str, str]]:
-    """Rows for the status table: (label, value), both plain text."""
-    lines: list[tuple[str, str]] = []
+async def collect(cfg: dict) -> list[tuple[str, str, str]]:
+    """Rows for the status table: (label, value, state).
+
+    state is ok, warn, or bad.
+    """
+    lines: list[tuple[str, str, str]] = []
 
     wg_json = Path(cfg["WG_JSON_PATH"])
     try:
@@ -103,18 +106,21 @@ async def collect(cfg: dict) -> list[tuple[str, str]]:
         clients = data.get("clients") or {}
         total = len(clients)
         enabled = sum(1 for c in clients.values() if c.get("enabled", True))
-        lines.append(("Amnezia", f"{enabled} из {total} включено"))
+        state = "ok" if enabled else "bad"
+        lines.append(("Amnezia", f"{enabled} из {total} включено", state))
     except Exception as e:  # noqa: BLE001
-        lines.append(("Amnezia", str(e)))
+        lines.append(("Amnezia", str(e), "bad"))
 
     panel_ok = await _panel_ok(cfg)
-    lines.append(("Панель", "доступна" if panel_ok else "недоступна"))
+    lines.append(("Панель", "доступна" if panel_ok else "недоступна", "ok" if panel_ok else "bad"))
 
     total, active = await _handshakes(cfg)
     if total is None:
-        lines.append(("Онлайн", "нет данных"))
+        lines.append(("Онлайн", "нет данных", "warn"))
+    elif not active:
+        lines.append(("Онлайн", f"0 из {total}, handshake до 2 мин", "warn"))
     else:
-        lines.append(("Онлайн", f"{active} из {total}, handshake до 2 мин"))
+        lines.append(("Онлайн", f"{active} из {total}, handshake до 2 мин", "ok"))
 
     vless_path = Path(cfg.get("VLESS_CLIENTS_PATH") or "/opt/unlock/xray/clients.json")
     try:
@@ -122,15 +128,19 @@ async def collect(cfg: dict) -> list[tuple[str, str]]:
         vless_clients = vless.get("clients") or {}
         vless_on = sum(1 for c in vless_clients.values() if c.get("enabled", True))
         listening = await _xray_up(cfg)
-        listen = "слушает" if listening else "не слушает"
-        lines.append(("VLESS", f"{vless_on} клиентов, {listen}"))
+        if listening:
+            lines.append(("VLESS", f"{vless_on} клиентов, слушает", "ok"))
+        else:
+            lines.append(("VLESS", f"{vless_on} клиентов, не слушает", "bad"))
     except Exception as e:  # noqa: BLE001
-        lines.append(("VLESS", str(e)))
+        lines.append(("VLESS", str(e), "bad"))
 
     ip = await _proxy_egress(cfg)
     if ip is None:
-        lines.append(("Прокси", "нет кредов"))
+        lines.append(("Прокси", "нет кредов", "warn"))
+    elif ip.startswith("ошибка:"):
+        lines.append(("Прокси", ip, "bad"))
     else:
-        lines.append(("Прокси", ip))
+        lines.append(("Прокси", ip, "ok"))
 
     return lines

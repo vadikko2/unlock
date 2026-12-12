@@ -141,9 +141,31 @@ def name_prompt(label: str) -> Card:
     return _card(_heading(label), _paragraph(text), plain=text)
 
 
-def status_card(lines: list[tuple[str, str]]) -> Card:
-    plain = "\n".join(f"{html.escape(label)}: {html.escape(value)}" for label, value in lines)
-    return _card(_heading("Статус"), _pairs(lines), plain=plain or "Статус пуст.")
+_STATUS_MARK = {"ok": "✅", "warn": "⚠️", "bad": "❌"}
+
+
+def status_card(lines: list[tuple[str, str, str]]) -> Card:
+    states = [state for _, _, state in lines]
+    if "bad" in states:
+        lead = "❌ Есть сбои"
+    elif "warn" in states:
+        lead = "⚠️ Есть замечания"
+    else:
+        lead = "✅ Всё в порядке"
+    rows = [
+        (label, f"{_STATUS_MARK.get(state, '⚠️')} {value}")
+        for label, value, state in lines
+    ]
+    plain = lead + "\n" + "\n".join(
+        f"{html.escape(label)}: {html.escape(value)}" for label, value in rows
+    )
+    return _card(
+        _heading("Статус"),
+        _paragraph(lead),
+        _pairs(rows) if rows else _paragraph("Проверки не запустились."),
+        _buttons(_button("Обновить", callback_data="status")),
+        plain=plain,
+    )
 
 
 def proxy_card(url: str, copy_url: str) -> Card:

@@ -65,6 +65,7 @@ class SyncResult(cqrs.Response):
 class StatusLine(cqrs.Response):
     label: str
     value: str
+    state: str = "ok"
 
 
 class StatusView(cqrs.Response):
@@ -295,7 +296,9 @@ class VpnStatusHandler(cqrs.RequestHandler[VpnStatusQuery]):
 
     async def handle(self, request: VpnStatusQuery):
         rows = await status_mod.collect(self._deps.cfg)
-        return StatusView(lines=[StatusLine(label=label, value=value) for label, value in rows])
+        return StatusView(
+            lines=[StatusLine(label=label, value=value, state=state) for label, value, state in rows]
+        )
 
 
 class ProxyHelpHandler(cqrs.RequestHandler[ProxyHelpQuery]):

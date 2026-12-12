@@ -480,7 +480,7 @@ def build_router(cfg: dict, mediator) -> Router:
         await _take_menu(cb.message)
         await rich.deliver(
             cb.message,
-            rich.status_card([(line.label, line.value) for line in view.lines]),
+            rich.status_card([(line.label, line.value, line.state) for line in view.lines]),
             reply_markup=menu_for(),
         )
 
