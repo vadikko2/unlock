@@ -417,6 +417,33 @@ async def deliver_chat(
     return sent
 
 
+def _flat_text(value, depth: int = 0) -> str:
+    if value is None or depth > 6:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return "".join(_flat_text(item, depth + 1) for item in value)
+    text = getattr(value, "text", None)
+    if text is not None:
+        return _flat_text(text, depth + 1)
+    return ""
+
+
+def is_status_message(message: Message) -> bool:
+    """True when this bubble is a status card, not another message that carries the menu."""
+    rich_msg = message.rich_message
+    if rich_msg is not None:
+        for block in rich_msg.blocks:
+            if _flat_text(getattr(block, "text", None)).strip() == "Статус":
+                return True
+            for button in getattr(block, "buttons", None) or []:
+                if getattr(button, "callback_data", None) == "status_refresh":
+                    return True
+    text = (message.text or message.caption or "").lstrip()
+    return text.startswith(("❌ Есть сбои", "⚠️ Есть замечания", "✅ Всё в порядке"))
+
+
 async def replace(
     message: Message,
     card: Card,
@@ -439,6 +466,37 @@ async def replace(
         log.warning("rich edit failed: %s", _reason(exc))
     try:
         await message.edit_text(card.plain, reply_markup=reply_markup)
+        return True
+    except Exception as exc:
+        if "not modified" in str(exc).lower():
+            return True
+        log.warning("text edit failed: %s", _reason(exc))
+        return False
+
+
+async def replace_chat(
+    bot: Bot,
+    chat_id: int,
+    message_id: int,
+    card: Card,
+) -> bool:
+    """Rewrite a status bubble by id and leave its keyboard untouched."""
+    try:
+        await bot.edit_message_text(
+            chat_id=chat_id,
+            message_id=message_id,
+            rich_message=card.message,
+            parse_mode=None,
+            link_preview_options=None,
+            disable_web_page_preview=None,
+        )
+        return True
+    except Exception as exc:
+        if "not modified" in str(exc).lower():
+            return True
+        log.warning("rich edit failed: %s", _reason(exc))
+    try:
+        await bot.edit_message_text(card.plain, chat_id=chat_id, message_id=message_id)
         return True
     except Exception as exc:
         if "not modified" in str(exc).lower():

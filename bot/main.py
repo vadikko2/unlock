@@ -581,28 +581,40 @@ def build_router(cfg: dict, mediator) -> Router:
             except Exception:
                 log.debug("could not delete nudge", exc_info=True)
 
+    status_ids: dict[int, int] = {}
+
     async def _status_card() -> rich.Card:
         view = await mediator.send(engine.VpnStatusQuery())
         return rich.status_card([(line.label, line.value, line.state) for line in view.lines])
 
-    @router.callback_query(F.data == "status")
-    async def on_status(cb: CallbackQuery, state: FSMContext):
+    async def _show_status(cb: CallbackQuery, state: FSMContext) -> None:
         await cb.answer("Проверяю…")
         if not isinstance(cb.message, Message):
             return
         await dismiss_picker(cb.bot, cb.message.chat.id, state)
         card = await _status_card()
+        chat_id = cb.message.chat.id
+        current_id = cb.message.message_id
+        if rich.is_status_message(cb.message) or status_ids.get(chat_id) == current_id:
+            if await rich.replace(cb.message, card, reply_markup=cb.message.reply_markup):
+                status_ids[chat_id] = current_id
+                return
+        known = status_ids.get(chat_id)
+        if known and known != current_id:
+            if await rich.replace_chat(cb.bot, chat_id, known, card):
+                return
+            status_ids.pop(chat_id, None)
         await _take_menu(cb.message)
-        await rich.deliver(cb.message, card, reply_markup=menu_for())
+        sent = await rich.deliver(cb.message, card, reply_markup=menu_for())
+        status_ids[chat_id] = sent.message_id
+
+    @router.callback_query(F.data == "status")
+    async def on_status(cb: CallbackQuery, state: FSMContext):
+        await _show_status(cb, state)
 
     @router.callback_query(F.data == "status_refresh")
     async def on_status_refresh(cb: CallbackQuery, state: FSMContext):
-        await cb.answer("Проверяю…")
-        if not isinstance(cb.message, Message):
-            return
-        await dismiss_picker(cb.bot, cb.message.chat.id, state)
-        card = await _status_card()
-        await rich.replace(cb.message, card, reply_markup=cb.message.reply_markup)
+        await _show_status(cb, state)
 
     @router.callback_query(F.data == "sync_git")
     async def on_sync_git(cb: CallbackQuery, state: FSMContext):
