@@ -292,18 +292,21 @@ def config_card(
     blocks: list = [_heading(kind), _paragraph(label)]
     if kind == "VLESS":
         uri = link or body
-        if profile_label:
-            blocks.append(_paragraph(f"Режим: {profile_label}"))
-        if profile_description:
-            blocks.append(_paragraph(profile_description))
-        blocks.append(_paragraph(ui.VLESS_IMPORT_HINT))
+        mode = f"Режим: {profile_label}" if profile_label else ""
+        if mode:
+            blocks.append(_paragraph(mode))
+        blocks.append(_heading("Как подключить", size=2))
+        blocks.append(_paragraph(ui.VLESS_CONNECT_STEPS))
         payload = vless.copy_payload(uri)
         if payload:
-            blocks.append(_buttons(_button(vless.compact_link(uri), copy=payload)))
+            blocks.append(
+                _buttons(_button(vless.compact_link(uri), copy=payload, style="success"))
+            )
         else:
             blocks.append(_pre(uri))
         if extra_json:
-            blocks.append(_paragraph(ui.VLESS_DAILY_HINT))
+            blocks.append(_heading("Повседневный — по приложениям", size=2))
+            blocks.append(_paragraph(ui.VLESS_DAILY_BY_APP))
             blocks.append(
                 InputRichBlockDocument(
                     document=InputMediaDocument(
@@ -311,58 +314,58 @@ def config_card(
                             extra_json.encode("utf-8"), filename=f"{filename}.json"
                         )
                     ),
-                    caption=RichBlockCaption(text="Опционально: Custom JSON для V2Box"),
+                    caption=RichBlockCaption(text="V2Box · вариант B — Custom JSON"),
                 )
             )
-        plain = (
-            f"{kind} «{html.escape(label)}»\n"
-            f"{html.escape(ui.VLESS_IMPORT_HINT)}\n"
-            f"<code>{html.escape(uri)}</code>"
-        )
-        if profile_label:
-            plain = (
-                f"{kind} «{html.escape(label)}»\n"
-                f"Режим: {html.escape(profile_label)}\n"
-                f"{html.escape(ui.VLESS_IMPORT_HINT)}\n"
-                f"<code>{html.escape(uri)}</code>"
-            )
-            if extra_json:
-                plain += f"\n{html.escape(ui.VLESS_DAILY_HINT)}"
+        blocks.append(_heading("Приложения", size=2))
         apps = _buttons(
             _button("V2Rage · iPhone", url=ui.V2RAGE_IOS),
             _button("V2Box · iPhone", url=ui.V2BOX_IOS),
         )
         apps2 = _buttons(_button("V2Box · Android", url=ui.VLESS_ANDROID))
+        plain_parts = [f"{kind} «{html.escape(label)}»"]
+        if mode:
+            plain_parts.append(html.escape(mode))
+        plain_parts.append("Как подключить\n" + html.escape(ui.VLESS_CONNECT_STEPS))
+        plain_parts.append(f"<code>{html.escape(uri)}</code>")
+        if extra_json:
+            plain_parts.append(
+                "Повседневный — по приложениям\n" + html.escape(ui.VLESS_DAILY_BY_APP)
+            )
+        plain = "\n\n".join(plain_parts)
     else:
-        if profile_label:
-            blocks.append(_paragraph(f"Режим: {profile_label}"))
-        if profile_description:
-            blocks.append(_paragraph(profile_description))
+        mode = f"Режим: {profile_label}" if profile_label else ""
+        if mode:
+            blocks.append(_paragraph(mode))
+        blocks.append(_heading("Как подключить", size=2))
+        blocks.append(
+            _paragraph(ui.AMNEZIA_CONNECT_STEPS if qr_ok else ui.AMNEZIA_LARGE_HINT)
+        )
         blocks.append(
             InputRichBlockDocument(
                 document=InputMediaDocument(
                     media=BufferedInputFile(body.encode("utf-8"), filename=f"{filename}.conf")
                 ),
-                caption=RichBlockCaption(text="Файл для импорта"),
+                caption=RichBlockCaption(text="Файл .conf для AmneziaWG"),
             )
         )
         if copy_ok and len(body) <= ui.COPY_LIMIT:
             blocks.append(
                 _buttons(_button("Скопировать конфиг", copy=body, style="success"))
             )
-        if not qr_ok:
-            blocks.append(_paragraph(ui.AMNEZIA_LARGE_HINT))
+        blocks.append(_heading("Приложения", size=2))
         apps = _buttons(
             _button("AmneziaWG · iPhone", url=ui.AMNEZIA_IOS),
             _button("AmneziaWG · Android", url=ui.AMNEZIA_ANDROID),
         )
-        plain = f"{kind} «{html.escape(label)}»"
-        if profile_label:
-            plain += f"\nРежим: {html.escape(profile_label)}"
-        if profile_description:
-            plain += f"\n{html.escape(profile_description)}"
-        if not qr_ok:
-            plain += f"\n{html.escape(ui.AMNEZIA_LARGE_HINT)}"
+        plain_parts = [f"{kind} «{html.escape(label)}»"]
+        if mode:
+            plain_parts.append(html.escape(mode))
+        plain_parts.append(
+            "Как подключить\n"
+            + html.escape(ui.AMNEZIA_CONNECT_STEPS if qr_ok else ui.AMNEZIA_LARGE_HINT)
+        )
+        plain = "\n\n".join(plain_parts)
         apps2 = None
     blocks.append(apps)
     if kind == "VLESS":
@@ -373,7 +376,7 @@ def config_card(
                 photo=InputMediaPhoto(
                     media=BufferedInputFile(qr_png, filename=f"{filename}.png")
                 ),
-                caption=RichBlockCaption(text="QR для приложения"),
+                caption=RichBlockCaption(text="QR — тот же конфиг"),
             )
         )
     return _card(*blocks, plain=plain)

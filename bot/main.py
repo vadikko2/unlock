@@ -717,11 +717,11 @@ def build_router(cfg: dict, mediator) -> Router:
                 caption = shown
                 if result.profile_label:
                     caption += f"\nРежим: {html.escape(result.profile_label)}"
-                caption += f"\n{html.escape(ui.VLESS_IMPORT_HINT)}"
+                caption += f"\n\n{html.escape(ui.VLESS_CONNECT_STEPS)}"
                 if result.extra_json:
-                    caption += f"\n{html.escape(ui.VLESS_DAILY_HINT)}"
+                    caption += f"\n\n{html.escape(ui.VLESS_DAILY_BY_APP)}"
                 await message.answer(
-                    f"{caption}\n<code>{html.escape(result.body)}</code>",
+                    f"{caption}\n\n<code>{html.escape(result.body)}</code>",
                     link_preview_options=NO_PREVIEW,
                     reply_markup=ui.vless_keyboard(),
                 )
@@ -730,7 +730,7 @@ def build_router(cfg: dict, mediator) -> Router:
                         BufferedInputFile(
                             result.extra_json.encode("utf-8"), filename=f"{fname}.json"
                         ),
-                        caption="Опционально: Custom JSON для V2Box",
+                        caption="V2Box · вариант B — Custom JSON",
                     )
             else:
                 caption = shown
