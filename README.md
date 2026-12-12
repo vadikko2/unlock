@@ -13,7 +13,7 @@ The stack is in `docker-compose.yml` and runs on the server in `/opt/unlock`:
 1. **`amnezia-wg-easy`** — WireGuard with Amnezia obfuscation (UDP `443`) and a web UI (TCP `51822`). Mounts `./amnezia/wireguard`, which holds `wg0.json`.
 2. **`http-proxy`** — a shared GOST proxy (TCP `1080`) with basic auth that tunnels Cursor, Claude Code, Codex and any other agent.
 3. **`xray`** — VLESS + REALITY on TCP `443` (Amnezia keeps UDP `443`). `xray/clients.json` is the client list; `xray/config.json` is rendered on the server and is not committed.
-4. **`tg-bot`** — a whitelist-only Telegram bot that issues AmneziaWG and VLESS configs and reports VPN status.
+4. **`tg-bot`** — a whitelist-only Telegram bot that issues AmneziaWG and VLESS configs and reports VPN status. Commands and queries go through a `python-cqrs` mediator; the chat uses colored buttons, a forced reply for the device name, and disabled buttons after an access decision.
 
 The repository is **private**: `wg0.json` contains client private keys, and `xray/clients.json` contains VLESS UUIDs.
 
@@ -49,13 +49,13 @@ Don't create peers through the web panel.
 
 The `tg-bot` service issues AmneziaWG and VLESS configs. Anyone can use it after an owner confirms that the bot was added to that chat. Send `/start`, then:
 
-- **Конфиг Amnezia** — asks for a device name, creates a new peer in `wg0.json` (single-writer `flock`, file re-read from disk each time), sends the `.conf` plus a scannable QR, then restarts `amnezia-wg-easy` to apply the peer (wg-easy loads `wg0.json` only at startup — no live watcher).
-- **Конфиг VLESS** — asks for a device name, appends a UUID to `xray/clients.json`, re-renders `config.json`, restarts `xray`, and sends a `vless://` link plus a QR for V2Box.
-- **Статус** — composite check: `wg0.json` client count, panel reachability, online devices (handshake < 2 min via the wg-easy API), VLESS client count and whether Xray is listening, and the proxy egress IP.
-- **Подключиться к proxy** — sends the proxy URL and setup snippets for Claude Code, Codex and Cursor.
+- **Конфиг Amnezia** — blue button. Asks for a device name with `force_reply` (the client opens a reply to that message), creates a new peer in `wg0.json` (single-writer `flock`, file re-read from disk each time), sends the `.conf` plus a scannable QR, then restarts `amnezia-wg-easy` to apply the peer (wg-easy loads `wg0.json` only at startup — no live watcher). App-store links sit on the file as buttons.
+- **Конфиг VLESS** — same reply prompt, appends a UUID to `xray/clients.json`, re-renders `config.json`, restarts `xray`, and sends a `vless://` link plus a QR for V2Rage. A short link gets a copy button.
+- **Статус** — composite check: `wg0.json` client count, panel reachability, online devices (handshake < 2 min via the wg-easy API), VLESS client count and whether Xray is listening, and the proxy egress IP. The menu buttons are disabled until the check finishes.
+- **Подключиться к proxy** — sends the proxy URL, a copy button, and setup snippets for Claude Code, Codex and Cursor.
 - **Синхронизировать с git** — on demand: pulls latest master, layers the bot's new Amnezia peers and VLESS clients on top and opens a **PR** against master. Needs `TG_GITHUB_TOKEN` (fine-grained PAT with `contents: write` **and** `pull-requests: write`); on failure it deletes the temporary branch and reports why. Until that PR is merged, the next deploy restores the client list from `master`.
 
-`TG_WHITELIST` (usernames without `@`, or numeric ids, comma-separated) lists the owners. An owner is allowed immediately and receives an approve/deny prompt when someone else starts the bot or adds it to a group. Approved chats can request configs, status, and the proxy setup. Git sync stays with the owners. Approvals are stored in `data/bot/access.json` on the server and are not committed.
+`TG_WHITELIST` (usernames without `@`, or numeric ids, comma-separated) lists the owners. An owner is allowed immediately and receives an approve/deny prompt when someone else starts the bot or adds it to a group. Allow is green, deny is red; after the choice the buttons stay on the message and do nothing. Approved chats can request configs, status, and the proxy setup. Git sync stays with the owners. Approvals are stored in `data/bot/access.json` on the server and are not committed.
 
 ---
 

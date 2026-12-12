@@ -1,7 +1,8 @@
-"""Telegram bot for the unlock VPN: AmneziaWG and VLESS configs, plus status.
+"""Telegram adapter for the unlock VPN bot.
 
 Owners listed in TG_WHITELIST are allowed immediately. Anyone else can use the
-bot only after an owner confirms that it was added to their chat.
+bot only after an owner confirms that it was added to their chat. Business
+actions go through the python-cqrs mediator in engine.py.
 """
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ import asyncio
 import html
 import logging
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
@@ -21,24 +23,24 @@ from aiogram.types import (
     BufferedInputFile,
     CallbackQuery,
     ChatMemberUpdated,
-    InlineKeyboardButton,
     InlineKeyboardMarkup,
     LinkPreviewOptions,
     Message,
 )
 
 import access
-import amnezia
-import git_sync
+import engine
 import qr
-import reload as wg_reload
-import status as status_mod
-import vless
+import ui
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
 )
 log = logging.getLogger("tg-bot")
+
+NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
+_JOINED = {"member", "administrator", "restricted"}
+_LEFT = {"left", "kicked"}
 
 
 def load_cfg() -> dict:
@@ -92,20 +94,12 @@ def is_owner(user, cfg: dict) -> bool:
     return username in allowed or str(user.id) in allowed
 
 
-def keyboard_for(user, cfg: dict) -> InlineKeyboardMarkup:
-    return main_keyboard(admin=is_owner(user, cfg))
-
-
-_JOINED = {"member", "administrator", "restricted"}
-_LEFT = {"left", "kicked"}
-
-
 def _member_status(member) -> str:
     status = member.status
     return status.value if hasattr(status, "value") else str(status)
 
 
-def _chat_info(chat, user) -> dict:
+def _chat_fields(chat, user) -> dict:
     title = chat.title or getattr(chat, "full_name", None) or chat.username or str(chat.id)
     who = ""
     if user:
@@ -121,177 +115,6 @@ def _chat_info(chat, user) -> dict:
     }
 
 
-def _request_text(info: dict) -> str:
-    kind = "личный чат" if info.get("chat_type") == "private" else "группу"
-    who = html.escape(info.get("added_by") or "неизвестно")
-    title = html.escape(str(info.get("title") or info["chat_id"]))
-    return (
-        f"Бота добавили в {kind}.\n"
-        f"Чат: {title}\n"
-        f"Кто: {who}\n"
-        f"id: <code>{info['chat_id']}</code>"
-    )
-
-
-def _decision_keyboard(chat_id: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="Разрешить", callback_data=f"access:ok:{chat_id}"),
-                InlineKeyboardButton(text="Отклонить", callback_data=f"access:no:{chat_id}"),
-            ]
-        ]
-    )
-
-
-async def _notify_owners(bot, store: access.Store) -> None:
-    pending = await asyncio.to_thread(store.unnotified)
-    owners = await asyncio.to_thread(store.admin_chat_ids)
-    if not owners:
-        return
-    for info in pending:
-        sent = False
-        for owner_chat in owners:
-            try:
-                await bot.send_message(
-                    owner_chat,
-                    _request_text(info),
-                    reply_markup=_decision_keyboard(int(info["chat_id"])),
-                )
-                sent = True
-            except Exception:  # noqa: BLE001
-                log.exception("failed to notify owner chat=%s", owner_chat)
-        if sent:
-            await asyncio.to_thread(store.mark_notified, int(info["chat_id"]))
-
-
-async def _ask_access(bot, store: access.Store, chat, user, *, reopen_denied: bool) -> str:
-    info = _chat_info(chat, user)
-    state = await asyncio.to_thread(store.open_request, info, reopen_denied=reopen_denied)
-    if state == "created":
-        await _notify_owners(bot, store)
-    return state
-
-
-class AccessMiddleware(BaseMiddleware):
-    def __init__(self, cfg: dict, store: access.Store) -> None:
-        super().__init__()
-        self.cfg = cfg
-        self.store = store
-
-    async def __call__(self, handler, event, data):
-        user = getattr(event, "from_user", None)
-        chat = getattr(event, "chat", None)
-        if chat is None and getattr(event, "message", None) is not None:
-            chat = event.message.chat
-        if not user or chat is None:
-            return
-        bot = data["bot"]
-        if is_owner(user, self.cfg):
-            if chat.type == "private":
-                await asyncio.to_thread(self.store.remember_admin, user.id, chat.id)
-                await _notify_owners(bot, self.store)
-            return await handler(event, data)
-        state = await asyncio.to_thread(self.store.status, chat.id)
-        if state == "approved":
-            return await handler(event, data)
-        if state == "new":
-            state = await _ask_access(bot, self.store, chat, user, reopen_denied=False)
-        if isinstance(event, CallbackQuery):
-            text = "Жду подтверждения владельца" if state != "denied" else "Доступ закрыт"
-            await event.answer(text, show_alert=True)
-            return
-        if state == "denied":
-            await event.answer("Владелец не подтвердил доступ к этому чату.")
-        elif state == "created":
-            await event.answer("Запрос отправлен владельцу. Напишу, когда он подтвердит.")
-        else:
-            await event.answer("Жду подтверждения владельца.")
-        return
-
-
-class ConfigForm(StatesGroup):
-    name = State()
-
-
-def safe_filename(name: str) -> str:
-    cleaned = "".join(c if c.isalnum() else "_" for c in name).strip("_")
-    return cleaned or "config"
-
-
-def main_keyboard(*, admin: bool) -> InlineKeyboardMarkup:
-    rows = [
-        [InlineKeyboardButton(text="Конфиг Amnezia", callback_data="get_amnezia")],
-        [InlineKeyboardButton(text="Конфиг VLESS", callback_data="get_vless")],
-        [InlineKeyboardButton(text="Статус", callback_data="status")],
-        [InlineKeyboardButton(text="Подключиться к proxy", callback_data="proxy_help")],
-    ]
-    if admin:
-        rows.append([InlineKeyboardButton(text="Синхронизировать с git", callback_data="sync_git")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def proxy_help_text(cfg: dict) -> str:
-    user = cfg.get("PROXY_USER", "")
-    pwd = cfg.get("PROXY_PASSWORD", "")
-    domain = cfg["values"]["WG_HOST"]
-    port = cfg.get("PROXY_PORT", "1080")
-    url = f"http://{user}:{pwd}@{domain}:{port}"
-    no_proxy = "localhost,127.0.0.1,::1,.local,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
-    claude_json = (
-        "{\n"
-        '  "env": {\n'
-        f'    "HTTPS_PROXY": "{url}",\n'
-        f'    "HTTP_PROXY": "{url}",\n'
-        f'    "NO_PROXY": "{no_proxy}"\n'
-        "  }\n"
-        "}"
-    )
-    return (
-        f"Прокси: <code>{url}</code>\n\n"
-        "<b>Проверка</b> — скопируй в консоль, вернёт внешний IP сервера:\n"
-        f"<pre>curl -sS -x {url} https://api.ipify.org</pre>\n"
-        "<b>Claude Code</b> — ~/.claude/settings.json (остальные поля опусти):\n"
-        f"<pre>{claude_json}</pre>\n"
-        "<b>Codex</b> — перед запуском:\n"
-        f"<pre>export HTTPS_PROXY={url}\nexport HTTP_PROXY={url}\nexport NO_PROXY={no_proxy}</pre>\n"
-        "<b>Cursor</b> — Preferences → Open User Settings (JSON):\n"
-        f"<pre>\"http.proxy\": \"{url}\",\n\"http.proxyStrictSSL\": true,\n"
-        "\"http.proxySupport\": \"override\",\n\"cursor.general.disableHttp2\": true</pre>"
-    )
-
-
-VLESS_APPS = (
-    "\n\nПриложения:\n"
-    'iPhone — <a href="https://apps.apple.com/ru/app/v2rage/id6761075402">V2Rage</a>\n'
-    'Android — <a href="https://github.com/2dust/v2rayNG/releases/latest">v2rayNG</a>\n\n'
-    "Поставь приложение, затем вставь ссылку или отсканируй QR."
-)
-
-NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
-
-AMNEZIA_APPS = (
-    "\n\nПриложения:\n"
-    'iPhone — <a href="https://apps.apple.com/app/amneziawg/id6478942365">AmneziaWG</a>\n'
-    'Android — <a href="https://play.google.com/store/apps/details?id=org.amnezia.awg">AmneziaWG</a>\n\n'
-    "Импортируй файл или отсканируй QR."
-)
-
-
-def _name_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text="Отмена", callback_data="cancel_name")]]
-    )
-
-
-def _sync_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="Синхронизировать с git", callback_data="sync_git")]
-        ]
-    )
-
-
 def _user_label(user) -> str:
     if not user:
         return "неизвестно"
@@ -303,11 +126,53 @@ def _user_label(user) -> str:
     return f"{name} ({login})".strip()
 
 
-async def _notify_config_created(
-    bot, store: access.Store, user, *, kind: str, label: str
-) -> None:
-    owners = await asyncio.to_thread(store.admin_chat_ids)
-    if not owners:
+def _prompt_kind(message: Message | None) -> str | None:
+    text = (message.text if message else "") or ""
+    if "для Amnezia" in text:
+        return "amnezia"
+    if "для VLESS" in text:
+        return "vless"
+    return None
+
+
+async def _fanout(bot: Bot, mediator, notices: engine.Notices) -> None:
+    if not notices.notices or not notices.owner_chat_ids:
+        return
+    for notice in notices.notices:
+        sent = False
+        text = ui.request_text(
+            chat_type=notice.chat_type,
+            title=notice.title,
+            added_by=notice.added_by,
+            chat_id=notice.chat_id,
+        )
+        markup = ui.decision_keyboard(notice.chat_id)
+        for owner_chat in notices.owner_chat_ids:
+            try:
+                await bot.send_message(owner_chat, text, reply_markup=markup)
+                sent = True
+            except Exception:
+                log.exception("failed to notify owner chat=%s", owner_chat)
+        if sent:
+            await mediator.send(engine.MarkNotifiedCommand(chat_id=notice.chat_id))
+
+
+async def _set_prompt(bot: Bot, chat_id: int, prompt_id: int | None, text: str, style: str) -> None:
+    if not prompt_id:
+        return
+    try:
+        await bot.edit_message_reply_markup(
+            chat_id=chat_id,
+            message_id=prompt_id,
+            reply_markup=ui.prompt_state(text, style),
+        )
+    except Exception:
+        log.debug("could not update name prompt chat=%s", chat_id, exc_info=True)
+
+
+async def _notify_config_created(bot: Bot, mediator, user, *, kind: str, label: str) -> None:
+    owners = await mediator.send(engine.OwnerChatsQuery())
+    if not owners.chat_ids:
         return
     text = (
         f"Новый конфиг {html.escape(kind)}.\n"
@@ -315,92 +180,90 @@ async def _notify_config_created(
         f"Имя: {html.escape(label)}\n"
         "Нужно синхронизировать с git."
     )
-    for owner_chat in owners:
+    for owner_chat in owners.chat_ids:
         try:
-            await bot.send_message(owner_chat, text, reply_markup=_sync_keyboard())
-        except Exception:  # noqa: BLE001
+            await bot.send_message(owner_chat, text, reply_markup=ui.sync_keyboard())
+        except Exception:
             log.exception("failed to notify owner chat=%s about config", owner_chat)
 
 
-async def issue_vless(message: Message, name: str, cfg: dict, store: access.Store) -> None:
-    path = Path(cfg["VLESS_CLIENTS_PATH"])
+@asynccontextmanager
+async def _frozen_menu(message: Message | None):
+    original = message.reply_markup if message else None
+    if message and original:
+        try:
+            await message.edit_reply_markup(reply_markup=ui.freeze(original))
+        except Exception:
+            log.debug("could not freeze keyboard", exc_info=True)
     try:
-        client = await asyncio.to_thread(vless.add_client, path, name)
-        link = vless.share_link(client, cfg)
-    except Exception as e:  # noqa: BLE001
-        log.exception("vless add_client failed")
-        await message.answer("❌ Не удалось создать VLESS.")
+        yield
+    finally:
+        if message and original:
+            try:
+                await message.edit_reply_markup(reply_markup=original)
+            except Exception:
+                log.debug("could not restore keyboard", exc_info=True)
+
+
+class AccessMiddleware(BaseMiddleware):
+    def __init__(self, cfg: dict, mediator) -> None:
+        super().__init__()
+        self.cfg = cfg
+        self.mediator = mediator
+
+    async def __call__(self, handler, event, data):
+        user = getattr(event, "from_user", None)
+        chat = getattr(event, "chat", None)
+        if chat is None and getattr(event, "message", None) is not None:
+            chat = event.message.chat
+        if not user or chat is None:
+            return
+        bot = data["bot"]
+        if is_owner(user, self.cfg):
+            if chat.type == "private":
+                notices = await self.mediator.send(
+                    engine.RememberOwnerCommand(user_id=user.id, chat_id=chat.id)
+                )
+                await _fanout(bot, self.mediator, notices)
+            return await handler(event, data)
+        access_view = await self.mediator.send(engine.ChatAccessQuery(chat_id=chat.id))
+        status = access_view.status
+        if status == "new":
+            opened = await self.mediator.send(
+                engine.OpenAccessCommand(
+                    **_chat_fields(chat, user),
+                    reopen_denied=False,
+                )
+            )
+            await _fanout(bot, self.mediator, opened)
+            status = opened.state
+        if status == "approved":
+            return await handler(event, data)
+        if isinstance(event, CallbackQuery):
+            text = "Жду подтверждения владельца" if status != "denied" else "Доступ закрыт"
+            await event.answer(text, show_alert=True)
+            return
+        if status == "denied":
+            await event.answer("Владелец не подтвердил доступ к этому чату.")
+        elif status == "created":
+            await event.answer("Запрос отправлен владельцу. Напишу, когда он подтвердит.")
+        else:
+            await event.answer("Жду подтверждения владельца.")
         return
-    try:
-        await asyncio.to_thread(vless.render, cfg)
-    except Exception as e:  # noqa: BLE001
-        log.exception("vless render failed")
-        await message.answer("❌ Не удалось создать VLESS.")
-        return
-
-    label = client.get("name") or name
-    fname = safe_filename(label)
-    await message.answer(
-        f"VLESS «{html.escape(label)}»\n<code>{html.escape(link)}</code>{VLESS_APPS}",
-        link_preview_options=NO_PREVIEW,
-    )
-    await message.answer_photo(
-        BufferedInputFile(qr.make_qr_png(link), filename=f"{fname}.png"),
-        caption="QR — отсканируй в V2Rage",
-    )
-    ok, _note = await wg_reload.apply_xray_user(client, cfg)
-    if ok:
-        await message.answer("✅ Готово.", reply_markup=keyboard_for(message.from_user, cfg))
-        await _notify_config_created(
-            message.bot, store, message.from_user, kind="VLESS", label=label
-        )
-    else:
-        log.error("vless apply failed for %s", label)
-        await message.answer("❌ Не удалось применить VLESS.")
 
 
-async def issue_config(message: Message, name: str, cfg: dict, store: access.Store) -> None:
-    try:
-        result = await amnezia.create_via_panel(cfg, name)
-    except Exception as e:  # noqa: BLE001
-        log.exception("amnezia panel create failed")
-        await message.answer("❌ Не удалось создать конфиг.")
-        return
-
-    conf = result["conf"]
-    label = result.get("name") or name
-    fname = safe_filename(label)
-    await message.answer_document(
-        BufferedInputFile(conf.encode("utf-8"), filename=f"{fname}.conf"),
-        caption=f"Конфиг «{html.escape(label)}»{AMNEZIA_APPS}",
-    )
-    await message.answer_photo(
-        BufferedInputFile(qr.make_qr_png(conf), filename=f"{fname}.png"),
-        caption="QR — отсканируй в Amnezia",
-    )
-    await message.answer("✅ Готово.", reply_markup=keyboard_for(message.from_user, cfg))
-    await _notify_config_created(
-        message.bot, store, message.from_user, kind="Amnezia", label=label
-    )
+class ConfigForm(StatesGroup):
+    name = State()
 
 
-def welcome(user, cfg: dict) -> str:
-    lines = [
-        "Привет! Я выдаю конфиги Amnezia и VLESS.",
-        "",
-        "«Конфиг Amnezia» — файл и QR для AmneziaWG.",
-        "«Конфиг VLESS» — ссылка и QR для V2Rage.",
-    ]
-    if is_owner(user, cfg):
-        lines.append("«Синхронизировать с git» — сохранить новые конфиги в репозиторий.")
-    return "\n".join(lines)
-
-
-def build_router(cfg: dict, store: access.Store) -> Router:
+def build_router(cfg: dict, mediator) -> Router:
     router = Router(name="tg-bot")
-    gate = AccessMiddleware(cfg, store)
+    gate = AccessMiddleware(cfg, mediator)
     router.message.outer_middleware(gate)
     router.callback_query.outer_middleware(gate)
+
+    def menu_for(user) -> InlineKeyboardMarkup:
+        return ui.main_keyboard(admin=is_owner(user, cfg))
 
     @router.my_chat_member()
     async def on_bot_added(event: ChatMemberUpdated):
@@ -410,28 +273,34 @@ def build_router(cfg: dict, store: access.Store) -> Router:
             return
         try:
             if is_owner(event.from_user, cfg):
-                await asyncio.to_thread(store.approve, event.chat.id)
+                await mediator.send(
+                    engine.DecideAccessCommand(chat_id=event.chat.id, allow=True)
+                )
                 await event.bot.send_message(
                     event.chat.id,
                     "Доступ открыт.",
-                    reply_markup=keyboard_for(event.from_user, cfg),
+                    reply_markup=menu_for(event.from_user),
                 )
                 return
-            state = await _ask_access(
-                event.bot, store, event.chat, event.from_user, reopen_denied=True
+            opened = await mediator.send(
+                engine.OpenAccessCommand(
+                    **_chat_fields(event.chat, event.from_user),
+                    reopen_denied=True,
+                )
             )
-            if state == "approved":
+            await _fanout(event.bot, mediator, opened)
+            if opened.state == "approved":
                 await event.bot.send_message(
                     event.chat.id,
                     "Доступ к этому чату уже открыт.",
-                    reply_markup=keyboard_for(None, cfg),
+                    reply_markup=menu_for(None),
                 )
-            elif state == "created":
+            elif opened.state == "created":
                 await event.bot.send_message(
                     event.chat.id,
                     "Запрос отправлен владельцу. Напишу, когда он подтвердит.",
                 )
-        except Exception:  # noqa: BLE001
+        except Exception:
             log.exception("failed to handle bot add chat=%s", event.chat.id)
 
     @router.callback_query(F.data.startswith("access:"))
@@ -445,44 +314,51 @@ def build_router(cfg: dict, store: access.Store) -> Router:
         except ValueError:
             await cb.answer("Не понял запрос", show_alert=True)
             return
-        if decision == "ok":
-            await asyncio.to_thread(store.approve, chat_id)
+        allow = decision == "ok"
+        await mediator.send(engine.DecideAccessCommand(chat_id=chat_id, allow=allow))
+        if allow:
             await cb.answer("Разрешил")
             note = "✅ Доступ открыт"
         else:
-            await asyncio.to_thread(store.deny, chat_id)
             await cb.answer("Отклонил")
             note = "❌ Доступ закрыт"
-        if cb.message:
-            await cb.message.edit_reply_markup(reply_markup=None)
+        if isinstance(cb.message, Message):
+            try:
+                await cb.message.edit_reply_markup(reply_markup=ui.outcome_keyboard(allowed=allow))
+            except Exception:
+                log.debug("could not settle access keyboard", exc_info=True)
             await cb.message.answer(note)
         try:
-            if decision == "ok":
+            if allow:
                 await cb.bot.send_message(
                     chat_id,
                     "Владелец подтвердил доступ.",
-                    reply_markup=keyboard_for(None, cfg),
+                    reply_markup=menu_for(None),
                 )
             else:
                 await cb.bot.send_message(chat_id, "Владелец не подтвердил доступ.")
-        except Exception:  # noqa: BLE001
+        except Exception:
             log.exception("could not message chat=%s after decision", chat_id)
 
     @router.message(CommandStart())
-    async def on_start(message: Message):
-        await message.answer(welcome(message.from_user, cfg), reply_markup=keyboard_for(message.from_user, cfg))
+    async def on_start(message: Message, state: FSMContext):
+        await state.clear()
+        await message.answer(
+            ui.welcome(admin=is_owner(message.from_user, cfg)),
+            reply_markup=menu_for(message.from_user),
+        )
 
     async def ask_name(cb: CallbackQuery, state: FSMContext, kind: str) -> None:
         await cb.answer()
-        if not cb.message:
+        if not isinstance(cb.message, Message):
             return
-        await state.set_state(ConfigForm.name)
-        await state.update_data(kind=kind)
         label = "Amnezia" if kind == "amnezia" else "VLESS"
-        await cb.message.answer(
-            f"Как назвать устройство для {label}? Пришли имя текстом.",
-            reply_markup=_name_keyboard(),
+        sent = await cb.message.answer(
+            f"Как назвать устройство для {label}?\nНапиши имя ответом на это сообщение.",
+            reply_markup=ui.name_keyboard(),
         )
+        await state.set_state(ConfigForm.name)
+        await state.update_data(kind=kind, prompt_id=sent.message_id)
 
     @router.callback_query(F.data == "get_amnezia")
     async def on_get_amnezia(cb: CallbackQuery, state: FSMContext):
@@ -495,13 +371,13 @@ def build_router(cfg: dict, store: access.Store) -> Router:
     @router.callback_query(F.data == "status")
     async def on_status(cb: CallbackQuery):
         await cb.answer()
-        if not cb.message:
+        if not isinstance(cb.message, Message):
             return
-        await cb.message.answer("Проверяю…")
-        await cb.message.answer(
-            await status_mod.build_status(cfg),
-            reply_markup=keyboard_for(cb.from_user, cfg),
-        )
+        restore = menu_for(cb.from_user)
+        async with _frozen_menu(cb.message):
+            await cb.message.answer("Проверяю…")
+            view = await mediator.send(engine.VpnStatusQuery())
+            await cb.message.answer(view.text, reply_markup=restore)
 
     @router.callback_query(F.data == "sync_git")
     async def on_sync_git(cb: CallbackQuery):
@@ -509,41 +385,100 @@ def build_router(cfg: dict, store: access.Store) -> Router:
             await cb.answer("Это только для владельца", show_alert=True)
             return
         await cb.answer()
-        if not cb.message:
+        if not isinstance(cb.message, Message):
             return
-        await cb.message.answer("Синхронизирую конфиги в git…")
-        ok, note = await git_sync.sync(cfg)
-        await cb.message.answer(
-            ("✅ " if ok else "⚠️ ") + note,
-            reply_markup=keyboard_for(cb.from_user, cfg),
-        )
+        restore = menu_for(cb.from_user)
+        async with _frozen_menu(cb.message):
+            await cb.message.answer("Синхронизирую конфиги в git…")
+            result = await mediator.send(engine.SyncGitCommand())
+            await cb.message.answer(
+                ("✅ " if result.ok else "⚠️ ") + result.note,
+                reply_markup=restore,
+            )
 
     @router.callback_query(F.data == "proxy_help")
     async def on_proxy_help(cb: CallbackQuery):
         await cb.answer()
-        if not cb.message:
+        if not isinstance(cb.message, Message):
             return
-        await cb.message.answer(proxy_help_text(cfg), reply_markup=keyboard_for(cb.from_user, cfg))
+        restore = menu_for(cb.from_user)
+        async with _frozen_menu(cb.message):
+            help_view = await mediator.send(engine.ProxyHelpQuery())
+            await cb.message.answer(
+                help_view.text,
+                reply_markup=ui.attach_copy(restore, help_view.copy_url),
+            )
+
+    async def issue(message: Message, name: str, kind: str, prompt_id: int | None) -> None:
+        await _set_prompt(message.bot, message.chat.id, prompt_id, "Создаю…", "primary")
+        if kind == "vless":
+            result = await mediator.send(engine.IssueVlessCommand(name=name))
+        else:
+            result = await mediator.send(engine.IssueAmneziaCommand(name=name))
+        if not result.ok or not result.body:
+            fail = "❌ Не удалось создать VLESS." if kind == "vless" else "❌ Не удалось создать конфиг."
+            await message.answer(fail)
+            await _set_prompt(message.bot, message.chat.id, prompt_id, "Не вышло", "danger")
+            return
+        fname = ui.safe_filename(result.label)
+        if result.kind == "VLESS":
+            await message.answer(
+                f"VLESS «{html.escape(result.label)}»\n"
+                f"<code>{html.escape(result.body)}</code>\n\n"
+                "Поставь приложение, вставь ссылку или отсканируй QR.",
+                link_preview_options=NO_PREVIEW,
+                reply_markup=ui.vless_keyboard(result.body),
+            )
+            await message.answer_photo(
+                BufferedInputFile(qr.make_qr_png(result.body), filename=f"{fname}.png"),
+                caption="QR — отсканируй в V2Rage",
+            )
+        else:
+            await message.answer_document(
+                BufferedInputFile(result.body.encode("utf-8"), filename=f"{fname}.conf"),
+                caption=f"Конфиг «{html.escape(result.label)}»\nИмпортируй файл или отсканируй QR.",
+                reply_markup=ui.amnezia_keyboard(),
+            )
+            await message.answer_photo(
+                BufferedInputFile(qr.make_qr_png(result.body), filename=f"{fname}.png"),
+                caption="QR — отсканируй в Amnezia",
+            )
+        if result.applied:
+            await message.answer("✅ Готово.", reply_markup=menu_for(message.from_user))
+            await _notify_config_created(
+                message.bot, mediator, message.from_user, kind=result.kind, label=result.label
+            )
+            await _set_prompt(message.bot, message.chat.id, prompt_id, "Готово", "success")
+        else:
+            await message.answer("❌ Не удалось применить VLESS.")
+            await _set_prompt(message.bot, message.chat.id, prompt_id, "Не применилось", "danger")
 
     @router.message(ConfigForm.name, F.text)
     async def on_name(message: Message, state: FSMContext):
         data = await state.get_data()
         await state.clear()
+        kind = _prompt_kind(message.reply_to_message) or data.get("kind") or "amnezia"
+        prompt_id = data.get("prompt_id")
+        if _prompt_kind(message.reply_to_message) and message.reply_to_message:
+            prompt_id = message.reply_to_message.message_id
         name = (message.text or "").strip()[:50]
         if not name:
             await message.answer("Имя пустое. Нажми кнопку конфига ещё раз.")
+            await _set_prompt(message.bot, message.chat.id, prompt_id, "Отмена", "danger")
             return
-        if data.get("kind") == "vless":
-            await issue_vless(message, name, cfg, store)
-        else:
-            await issue_config(message, name, cfg, store)
+        await issue(message, name, kind, prompt_id)
 
     @router.callback_query(F.data == "cancel_name")
     async def on_cancel_name(cb: CallbackQuery, state: FSMContext):
-        await cb.answer()
         await state.clear()
-        if cb.message:
-            await cb.message.answer("Ок, отменил.", reply_markup=keyboard_for(cb.from_user, cfg))
+        await cb.answer("Отменил")
+        if isinstance(cb.message, Message):
+            chat_id = cb.message.chat.id
+            try:
+                await cb.message.delete()
+            except Exception:
+                log.debug("could not delete name prompt", exc_info=True)
+            await cb.bot.send_message(chat_id, "Ок, отменил.", reply_markup=menu_for(cb.from_user))
 
     @router.message(F.text, StateFilter(None))
     async def on_plain_text(message: Message):
@@ -551,7 +486,7 @@ def build_router(cfg: dict, store: access.Store) -> Router:
             return
         await message.answer(
             "Нажми «Конфиг Amnezia» или «Конфиг VLESS».",
-            reply_markup=keyboard_for(message.from_user, cfg),
+            reply_markup=menu_for(message.from_user),
         )
 
     return router
@@ -562,7 +497,8 @@ async def main() -> None:
     bot = Bot(token=cfg["TG_BOT_TOKEN"], default=DefaultBotProperties(parse_mode="HTML"))
     dp = Dispatcher(storage=MemoryStorage())
     store = access.Store(Path(cfg["ACCESS_PATH"]))
-    dp.include_router(build_router(cfg, store))
+    mediator = engine.build_mediator(cfg, store)
+    dp.include_router(build_router(cfg, mediator))
     log.info("starting bot, owners=%s", sorted(allowed_set(cfg["TG_WHITELIST"])))
     await dp.start_polling(
         bot,
