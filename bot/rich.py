@@ -124,26 +124,36 @@ def welcome() -> Card:
     return _card(
         _heading("Привет"),
         _paragraph(
-            "Я выдаю конфиги Amnezia и VLESS. Для Amnezia сначала спросит режим — "
+            "Я выдаю конфиги Amnezia и VLESS. Сначала спросит режим — "
             "повседневный обычно то, что нужно."
         ),
         plain=ui.welcome(),
     )
 
 
-def amnezia_profile_chooser() -> Card:
+def profile_chooser(*, kind: str) -> Card:
+    title = "Режим Amnezia" if kind == "amnezia" else "Режим VLESS"
+    rows = list(ui.PROFILE_CHOOSER_ROWS)
+    plain_rows = "\n".join(f"{label}: {value}" for label, value in rows)
+    plain = (
+        f"{title}\n{ui.PROFILE_CHOOSER_LEAD}\n{plain_rows}\n{ui.PROFILE_CHOOSER_FOOT}"
+    )
     return _card(
-        _heading("Режим Amnezia"),
-        _paragraph(ui.AMNEZIA_CHOOSER_TEXT),
-        plain=ui.AMNEZIA_CHOOSER_TEXT,
+        _heading(title),
+        _paragraph(ui.PROFILE_CHOOSER_LEAD),
+        _pairs(rows),
+        _paragraph(ui.PROFILE_CHOOSER_FOOT),
+        plain=plain,
     )
 
 
-def amnezia_nudge() -> Card:
+def profile_nudge() -> Card:
+    plain = f"{ui.PROFILE_NUDGE_LEAD}\n{ui.PROFILE_NUDGE_FOOT}"
     return _card(
         _heading("Точно весь трафик?"),
-        _paragraph(ui.AMNEZIA_NUDGE_TEXT),
-        plain=ui.AMNEZIA_NUDGE_TEXT,
+        _paragraph(ui.PROFILE_NUDGE_LEAD),
+        _paragraph(ui.PROFILE_NUDGE_FOOT),
+        plain=plain,
     )
 
 
@@ -275,23 +285,52 @@ def config_card(
     profile_description: str = "",
     qr_ok: bool = True,
     copy_ok: bool = False,
+    deliver_as: str = "link",
+    link: str = "",
 ) -> Card:
     blocks: list = [_heading(kind), _paragraph(label)]
     if kind == "VLESS":
-        payload = vless.copy_payload(body)
-        blocks.append(_paragraph("Нажми на ссылку, чтобы скопировать"))
-        if payload:
-            blocks.append(_buttons(_button(vless.compact_link(body), copy=payload)))
+        if profile_label:
+            blocks.append(_paragraph(f"Режим: {profile_label}"))
+        if profile_description:
+            blocks.append(_paragraph(profile_description))
+        if deliver_as == "json":
+            blocks.append(
+                InputRichBlockDocument(
+                    document=InputMediaDocument(
+                        media=BufferedInputFile(
+                            body.encode("utf-8"), filename=f"{filename}.json"
+                        )
+                    ),
+                    caption=RichBlockCaption(text="JSON для импорта"),
+                )
+            )
+            blocks.append(_paragraph(ui.VLESS_DAILY_HINT))
+            uri = link or ""
+            payload = vless.copy_payload(uri) if uri else ""
+            if payload:
+                blocks.append(_paragraph("Ссылка (без правил — весь трафик):"))
+                blocks.append(_buttons(_button(vless.compact_link(uri), copy=payload)))
+            plain = (
+                f"{kind} «{html.escape(label)}»\n"
+                f"Режим: {html.escape(profile_label or '')}\n"
+                f"{html.escape(ui.VLESS_DAILY_HINT)}"
+            )
         else:
-            blocks.append(_pre(body))
+            payload = vless.copy_payload(body)
+            blocks.append(_paragraph("Нажми на ссылку, чтобы скопировать"))
+            if payload:
+                blocks.append(_buttons(_button(vless.compact_link(body), copy=payload)))
+            else:
+                blocks.append(_pre(body))
+            plain = (
+                f"{kind} «{html.escape(label)}»\n"
+                "Нажми на ссылку, чтобы скопировать\n"
+                f"<code>{html.escape(body)}</code>"
+            )
         apps = _buttons(
             _button("V2Rage · iPhone", url=ui.VLESS_IOS),
             _button("v2rayNG · Android", url=ui.VLESS_ANDROID),
-        )
-        plain = (
-            f"{kind} «{html.escape(label)}»\n"
-            "Нажми на ссылку, чтобы скопировать\n"
-            f"<code>{html.escape(body)}</code>"
         )
     else:
         if profile_label:

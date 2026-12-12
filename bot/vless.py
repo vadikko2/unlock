@@ -60,6 +60,92 @@ def copy_payload(link: str, limit: int = 256) -> str:
     return base if len(base) <= limit else ""
 
 
+def client_config(client: dict, cfg: dict, *, profile: str, label: str = "") -> str:
+    """Xray/v2rayNG client JSON. daily = RU/private direct; full = all via proxy."""
+    host = cfg["values"]["WG_HOST"]
+    port = int(cfg.get("VLESS_PORT") or 443)
+    pbk = (cfg.get("VLESS_PUBLIC_KEY") or "").strip()
+    sid = (cfg.get("VLESS_SHORT_ID") or "").strip()
+    sni = (cfg.get("VLESS_SNI") or "www.microsoft.com").strip()
+    if not pbk or not sid:
+        raise RuntimeError("не заданы VLESS_PUBLIC_KEY / VLESS_SHORT_ID")
+    shown = (label or client.get("name") or "vless").strip() or "vless"
+    flow = client.get("flow") or "xtls-rprx-vision"
+    if profile == "daily":
+        rules = [
+            {"type": "field", "ip": ["geoip:private"], "outboundTag": "direct"},
+            {"type": "field", "domain": ["geosite:private"], "outboundTag": "direct"},
+            {"type": "field", "ip": ["geoip:ru"], "outboundTag": "direct"},
+            {
+                "type": "field",
+                "domain": ["geosite:category-ru", "regexp:.*\\.ru$", "regexp:.*\\.рф$"],
+                "outboundTag": "direct",
+            },
+            {"type": "field", "port": "0-65535", "outboundTag": "proxy"},
+        ]
+    else:
+        rules = [{"type": "field", "port": "0-65535", "outboundTag": "proxy"}]
+    doc = {
+        "remarks": shown,
+        "log": {"loglevel": "warning"},
+        "dns": {
+            "servers": [
+                "1.1.1.1",
+                "8.8.8.8",
+                {"address": "77.88.8.8", "domains": ["geosite:category-ru", "regexp:.*\\.ru$"]},
+            ]
+        },
+        "inbounds": [
+            {
+                "tag": "socks",
+                "port": 10808,
+                "listen": "127.0.0.1",
+                "protocol": "socks",
+                "settings": {"udp": True},
+            }
+        ],
+        "outbounds": [
+            {
+                "tag": "proxy",
+                "protocol": "vless",
+                "settings": {
+                    "vnext": [
+                        {
+                            "address": host,
+                            "port": port,
+                            "users": [
+                                {
+                                    "id": client["id"],
+                                    "encryption": "none",
+                                    "flow": flow,
+                                }
+                            ],
+                        }
+                    ]
+                },
+                "streamSettings": {
+                    "network": "tcp",
+                    "security": "reality",
+                    "realitySettings": {
+                        "fingerprint": "chrome",
+                        "serverName": sni,
+                        "publicKey": pbk,
+                        "shortId": sid,
+                        "spiderX": "",
+                    },
+                },
+            },
+            {"tag": "direct", "protocol": "freedom"},
+            {"tag": "block", "protocol": "blackhole"},
+        ],
+        "routing": {
+            "domainStrategy": "IPIfNonMatch",
+            "rules": rules,
+        },
+    }
+    return json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+
+
 def _write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(mode=0o755, exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:

@@ -470,12 +470,11 @@ def build_router(cfg: dict, mediator) -> Router:
             "menu_only": menu_only,
             "force_reply": False,
         }
-        if kind == "amnezia":
-            payload["profile"] = profile or routing.default_profile_id(cfg)
+        payload["profile"] = profile or routing.default_profile_id(cfg)
         payload["stage"] = "device"
         await state.update_data(**payload)
 
-    async def begin_amnezia_profiles(cb: CallbackQuery, state: FSMContext) -> None:
+    async def begin_profiles(cb: CallbackQuery, state: FSMContext, kind: str) -> None:
         await cb.answer()
         if not isinstance(cb.message, Message):
             return
@@ -488,12 +487,14 @@ def build_router(cfg: dict, mediator) -> Router:
         default_id = routing.default_profile_id(cfg)
         sent = await rich.deliver(
             cb.message,
-            rich.amnezia_profile_chooser(),
-            reply_markup=ui.amnezia_profile_keyboard(profiles, default_id=default_id),
+            rich.profile_chooser(kind=kind),
+            reply_markup=ui.profile_keyboard(
+                profiles, kind=kind, default_id=default_id
+            ),
         )
         await state.set_state(ConfigForm.name)
         await state.update_data(
-            kind="amnezia",
+            kind=kind,
             prompt_id=sent.message_id,
             menu_message_id=cb.message.message_id,
             menu_only=kept is None,
@@ -509,11 +510,22 @@ def build_router(cfg: dict, mediator) -> Router:
 
     @router.callback_query(F.data == "get_amnezia")
     async def on_get_amnezia(cb: CallbackQuery, state: FSMContext):
-        await begin_amnezia_profiles(cb, state)
+        await begin_profiles(cb, state, "amnezia")
 
-    @router.callback_query(F.data.startswith("amnezia_profile:"))
-    async def on_amnezia_profile(cb: CallbackQuery, state: FSMContext):
-        profile = (cb.data or "").split(":", 1)[-1]
+    @router.callback_query(F.data == "get_vless")
+    async def on_get_vless(cb: CallbackQuery, state: FSMContext):
+        await begin_profiles(cb, state, "vless")
+
+    @router.callback_query(F.data.startswith("vpn_profile:"))
+    async def on_vpn_profile(cb: CallbackQuery, state: FSMContext):
+        try:
+            _, kind, profile = (cb.data or "").split(":", 2)
+        except ValueError:
+            await cb.answer()
+            return
+        if kind not in {"amnezia", "vless"}:
+            await cb.answer()
+            return
         info = routing.get_profile(profile, cfg)
         if not info:
             await cb.answer("Неизвестный режим", show_alert=True)
@@ -526,9 +538,9 @@ def build_router(cfg: dict, mediator) -> Router:
             data = await state.get_data()
             sent = await rich.deliver(
                 cb.message,
-                rich.amnezia_nudge(),
-                reply_markup=ui.amnezia_nudge_keyboard(
-                    suggest_id=str(suggest), keep_id=profile
+                rich.profile_nudge(),
+                reply_markup=ui.nudge_keyboard(
+                    kind=kind, suggest_id=str(suggest), keep_id=profile
                 ),
             )
             try:
@@ -536,7 +548,7 @@ def build_router(cfg: dict, mediator) -> Router:
             except Exception:
                 log.debug("could not delete profile picker", exc_info=True)
             await state.update_data(
-                kind="amnezia",
+                kind=kind,
                 prompt_id=sent.message_id,
                 profile=profile,
                 force_reply=False,
@@ -545,29 +557,29 @@ def build_router(cfg: dict, mediator) -> Router:
                 stage="nudge",
             )
             return
-        await begin_pick(cb, state, "amnezia", profile=profile, take_menu=False)
+        await begin_pick(cb, state, kind, profile=profile, take_menu=False)
         if isinstance(cb.message, Message):
             try:
                 await cb.message.delete()
             except Exception:
                 log.debug("could not delete profile picker", exc_info=True)
 
-    @router.callback_query(F.data.startswith("amnezia_nudge:"))
-    async def on_amnezia_nudge(cb: CallbackQuery, state: FSMContext):
-        profile = (cb.data or "").split(":", 1)[-1]
-        if not routing.get_profile(profile, cfg):
+    @router.callback_query(F.data.startswith("vpn_nudge:"))
+    async def on_vpn_nudge(cb: CallbackQuery, state: FSMContext):
+        try:
+            _, kind, profile = (cb.data or "").split(":", 2)
+        except ValueError:
+            await cb.answer()
+            return
+        if kind not in {"amnezia", "vless"} or not routing.get_profile(profile, cfg):
             await cb.answer("Неизвестный режим", show_alert=True)
             return
-        await begin_pick(cb, state, "amnezia", profile=profile, take_menu=False)
+        await begin_pick(cb, state, kind, profile=profile, take_menu=False)
         if isinstance(cb.message, Message):
             try:
                 await cb.message.delete()
             except Exception:
                 log.debug("could not delete nudge", exc_info=True)
-
-    @router.callback_query(F.data == "get_vless")
-    async def on_get_vless(cb: CallbackQuery, state: FSMContext):
-        await begin_pick(cb, state, "vless")
 
     @router.callback_query(F.data == "status")
     async def on_status(cb: CallbackQuery, state: FSMContext):
@@ -648,15 +660,14 @@ def build_router(cfg: dict, mediator) -> Router:
             message.bot, message.chat.id, prompt_id, "Создаю…", "primary", force_reply=force_reply
         )
         owner = _owner_login(user)
+        chosen = profile or routing.default_profile_id(cfg)
         if kind == "vless":
-            result = await mediator.send(engine.IssueVlessCommand(name=name, owner=owner))
+            result = await mediator.send(
+                engine.IssueVlessCommand(name=name, owner=owner, profile=chosen)
+            )
         else:
             result = await mediator.send(
-                engine.IssueAmneziaCommand(
-                    name=name,
-                    owner=owner,
-                    profile=profile or routing.default_profile_id(cfg),
-                )
+                engine.IssueAmneziaCommand(name=name, owner=owner, profile=chosen)
             )
         menu = menu_for()
         if not result.ok or not result.body:
@@ -673,11 +684,12 @@ def build_router(cfg: dict, mediator) -> Router:
         fname = ui.safe_filename(result.label)
         shown = f"{result.kind} «{html.escape(result.label)}»"
         menu_here = menu if result.applied else None
-        qr_ok = True if result.kind == "VLESS" else bool(result.qr_ok)
+        qr_ok = bool(result.qr_ok)
+        qr_src = result.link if result.kind == "VLESS" and result.deliver_as == "json" else result.body
         qr_png = None
-        if qr_ok:
+        if qr_ok and qr_src:
             try:
-                qr_png = qr.make_qr_png(result.body)
+                qr_png = qr.make_qr_png(qr_src)
             except Exception:
                 log.warning("QR encode failed", exc_info=True)
                 qr_ok = False
@@ -693,12 +705,24 @@ def build_router(cfg: dict, mediator) -> Router:
                 profile_description=result.profile_description,
                 qr_ok=qr_ok,
                 copy_ok=bool(result.copy_ok),
+                deliver_as=result.deliver_as or "link",
+                link=result.link or "",
             )
             sent = await rich.try_answer(message, card, reply_markup=menu_here)
         except Exception as exc:
             log.warning("could not build config card: %s", type(exc).__name__)
         if sent is None:
-            if result.kind == "VLESS":
+            if result.kind == "VLESS" and result.deliver_as == "json":
+                caption = shown
+                if result.profile_label:
+                    caption += f"\nРежим: {html.escape(result.profile_label)}"
+                caption += f"\n{html.escape(ui.VLESS_DAILY_HINT)}"
+                await message.answer_document(
+                    BufferedInputFile(result.body.encode("utf-8"), filename=f"{fname}.json"),
+                    caption=caption[:1024],
+                    reply_markup=ui.vless_keyboard(),
+                )
+            elif result.kind == "VLESS":
                 await message.answer(
                     f"{shown}\n<code>{html.escape(result.body)}</code>",
                     link_preview_options=NO_PREVIEW,
@@ -723,7 +747,7 @@ def build_router(cfg: dict, mediator) -> Router:
                     caption="QR для приложения",
                     reply_markup=menu_here,
                 )
-            elif menu_here is not None and result.kind != "VLESS":
+            elif menu_here is not None:
                 await message.answer("✅ Готово.", reply_markup=menu_here)
         if result.applied:
             await _settle_prompt(

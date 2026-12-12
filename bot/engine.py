@@ -19,6 +19,7 @@ import access
 import amnezia
 import git_sync
 import reload as wg_reload
+import routing
 import status as status_mod
 import vless
 
@@ -60,6 +61,9 @@ class IssuedConfig(cqrs.Response):
     profile_description: str = ""
     qr_ok: bool = True
     copy_ok: bool = False
+    # VLESS: "link" (vless://) or "json" (client config with routing).
+    deliver_as: str = "link"
+    link: str = ""
 
 
 class SyncResult(cqrs.Response):
@@ -122,6 +126,7 @@ class IssueAmneziaCommand(cqrs.Request[IssuedConfig]):
 class IssueVlessCommand(cqrs.Request[IssuedConfig]):
     name: str
     owner: str = ""
+    profile: str = "full"
 
 
 class SyncGitCommand(cqrs.Request[SyncResult]):
@@ -270,6 +275,12 @@ class IssueVlessHandler(cqrs.RequestHandler[IssueVlessCommand]):
         name = request.name.strip()[:50]
         if not name:
             return IssuedConfig(ok=False, kind="VLESS")
+        profile = (request.profile or "full").strip() or "full"
+        meta = routing.get_profile(profile, self._deps.cfg) or {
+            "id": profile,
+            "label": profile,
+            "description": "",
+        }
         stored = _stored_name(request.owner, name)
         path = Path(self._deps.cfg["VLESS_CLIENTS_PATH"])
         try:
@@ -286,13 +297,37 @@ class IssueVlessHandler(cqrs.RequestHandler[IssueVlessCommand]):
         applied, _note = await wg_reload.apply_xray_user(client, self._deps.cfg)
         if not applied:
             log.error("vless apply failed for %s", client.get("name") or stored)
+        daily = profile == "daily"
+        if daily:
+            try:
+                body = vless.client_config(
+                    client, self._deps.cfg, profile="daily", label=name
+                )
+            except Exception:
+                log.exception("vless client_config failed")
+                return IssuedConfig(ok=False, kind="VLESS", label=name, stored=client.get("name") or stored)
+            deliver_as = "json"
+            qr_ok = False
+            copy_ok = False
+        else:
+            body = link
+            deliver_as = "link"
+            qr_ok = True
+            copy_ok = len(vless.copy_payload(link)) > 0
         return IssuedConfig(
             ok=True,
             kind="VLESS",
             label=name,
             stored=client.get("name") or stored,
-            body=link,
+            body=body,
             applied=applied,
+            profile=str(meta.get("id") or profile),
+            profile_label=str(meta.get("label") or profile),
+            profile_description=str(meta.get("description") or ""),
+            qr_ok=qr_ok,
+            copy_ok=copy_ok,
+            deliver_as=deliver_as,
+            link=link,
         )
 
 
