@@ -61,9 +61,10 @@ class IssuedConfig(cqrs.Response):
     profile_description: str = ""
     qr_ok: bool = True
     copy_ok: bool = False
-    # VLESS: "link" (vless://) or "json" (client config with routing).
+    # VLESS: body is always vless:// (V2Box + V2Rage). Optional Xray JSON for V2Box Custom.
     deliver_as: str = "link"
     link: str = ""
+    extra_json: str = ""
 
 
 class SyncResult(cqrs.Response):
@@ -297,37 +298,29 @@ class IssueVlessHandler(cqrs.RequestHandler[IssueVlessCommand]):
         applied, _note = await wg_reload.apply_xray_user(client, self._deps.cfg)
         if not applied:
             log.error("vless apply failed for %s", client.get("name") or stored)
-        daily = profile == "daily"
-        if daily:
+        extra_json = ""
+        if profile == "daily":
             try:
-                body = vless.client_config(
+                extra_json = vless.client_config(
                     client, self._deps.cfg, profile="daily", label=name
                 )
             except Exception:
-                log.exception("vless client_config failed")
-                return IssuedConfig(ok=False, kind="VLESS", label=name, stored=client.get("name") or stored)
-            deliver_as = "json"
-            qr_ok = False
-            copy_ok = False
-        else:
-            body = link
-            deliver_as = "link"
-            qr_ok = True
-            copy_ok = len(vless.copy_payload(link)) > 0
+                log.exception("vless client_config failed; sending link only")
         return IssuedConfig(
             ok=True,
             kind="VLESS",
             label=name,
             stored=client.get("name") or stored,
-            body=body,
+            body=link,
             applied=applied,
             profile=str(meta.get("id") or profile),
             profile_label=str(meta.get("label") or profile),
             profile_description=str(meta.get("description") or ""),
-            qr_ok=qr_ok,
-            copy_ok=copy_ok,
-            deliver_as=deliver_as,
+            qr_ok=True,
+            copy_ok=len(vless.copy_payload(link)) > 0,
+            deliver_as="link",
             link=link,
+            extra_json=extra_json,
         )
 
 

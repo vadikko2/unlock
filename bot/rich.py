@@ -287,51 +287,52 @@ def config_card(
     copy_ok: bool = False,
     deliver_as: str = "link",
     link: str = "",
+    extra_json: str = "",
 ) -> Card:
     blocks: list = [_heading(kind), _paragraph(label)]
     if kind == "VLESS":
+        uri = link or body
         if profile_label:
             blocks.append(_paragraph(f"Режим: {profile_label}"))
         if profile_description:
             blocks.append(_paragraph(profile_description))
-        if deliver_as == "json":
+        blocks.append(_paragraph(ui.VLESS_IMPORT_HINT))
+        payload = vless.copy_payload(uri)
+        if payload:
+            blocks.append(_buttons(_button(vless.compact_link(uri), copy=payload)))
+        else:
+            blocks.append(_pre(uri))
+        if extra_json:
+            blocks.append(_paragraph(ui.VLESS_DAILY_HINT))
             blocks.append(
                 InputRichBlockDocument(
                     document=InputMediaDocument(
                         media=BufferedInputFile(
-                            body.encode("utf-8"), filename=f"{filename}.json"
+                            extra_json.encode("utf-8"), filename=f"{filename}.json"
                         )
                     ),
-                    caption=RichBlockCaption(text="JSON для импорта"),
+                    caption=RichBlockCaption(text="Опционально: Custom JSON для V2Box"),
                 )
             )
-            blocks.append(_paragraph(ui.VLESS_DAILY_HINT))
-            uri = link or ""
-            payload = vless.copy_payload(uri) if uri else ""
-            if payload:
-                blocks.append(_paragraph("Ссылка (без правил — весь трафик):"))
-                blocks.append(_buttons(_button(vless.compact_link(uri), copy=payload)))
-            plain = (
-                f"{kind} «{html.escape(label)}»\n"
-                f"Режим: {html.escape(profile_label or '')}\n"
-                f"{html.escape(ui.VLESS_DAILY_HINT)}"
-            )
-        else:
-            payload = vless.copy_payload(body)
-            blocks.append(_paragraph("Нажми на ссылку, чтобы скопировать"))
-            if payload:
-                blocks.append(_buttons(_button(vless.compact_link(body), copy=payload)))
-            else:
-                blocks.append(_pre(body))
-            plain = (
-                f"{kind} «{html.escape(label)}»\n"
-                "Нажми на ссылку, чтобы скопировать\n"
-                f"<code>{html.escape(body)}</code>"
-            )
-        apps = _buttons(
-            _button("V2Rage · iPhone", url=ui.VLESS_IOS),
-            _button("v2rayNG · Android", url=ui.VLESS_ANDROID),
+        plain = (
+            f"{kind} «{html.escape(label)}»\n"
+            f"{html.escape(ui.VLESS_IMPORT_HINT)}\n"
+            f"<code>{html.escape(uri)}</code>"
         )
+        if profile_label:
+            plain = (
+                f"{kind} «{html.escape(label)}»\n"
+                f"Режим: {html.escape(profile_label)}\n"
+                f"{html.escape(ui.VLESS_IMPORT_HINT)}\n"
+                f"<code>{html.escape(uri)}</code>"
+            )
+            if extra_json:
+                plain += f"\n{html.escape(ui.VLESS_DAILY_HINT)}"
+        apps = _buttons(
+            _button("V2Rage · iPhone", url=ui.V2RAGE_IOS),
+            _button("V2Box · iPhone", url=ui.V2BOX_IOS),
+        )
+        apps2 = _buttons(_button("V2Box · Android", url=ui.VLESS_ANDROID))
     else:
         if profile_label:
             blocks.append(_paragraph(f"Режим: {profile_label}"))
@@ -362,7 +363,10 @@ def config_card(
             plain += f"\n{html.escape(profile_description)}"
         if not qr_ok:
             plain += f"\n{html.escape(ui.AMNEZIA_LARGE_HINT)}"
+        apps2 = None
     blocks.append(apps)
+    if kind == "VLESS":
+        blocks.append(apps2)
     if qr_ok and qr_png:
         blocks.append(
             InputRichBlockPhoto(

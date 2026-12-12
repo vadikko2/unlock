@@ -14,7 +14,9 @@ from aiogram.types import (
 )
 
 VLESS_IOS = "https://apps.apple.com/ru/app/v2rage/id6761075402"
-VLESS_ANDROID = "https://github.com/2dust/v2rayNG/releases/latest"
+VLESS_ANDROID = "https://play.google.com/store/apps/details?id=dev.hexasoftware.v2box"
+V2BOX_IOS = "https://apps.apple.com/app/v2box-v2ray-client/id6446814690"
+V2RAGE_IOS = VLESS_IOS
 AMNEZIA_IOS = "https://apps.apple.com/app/amneziawg/id6478942365"
 AMNEZIA_ANDROID = "https://play.google.com/store/apps/details?id=org.amnezia.awg"
 
@@ -67,9 +69,18 @@ AMNEZIA_LARGE_HINT = (
     "QR тоже может не прийти по той же причине."
 )
 
+VLESS_IMPORT_HINT = (
+    "Скопируй ссылку → в приложении «из буфера» / Import from Clipboard."
+)
+
 VLESS_DAILY_HINT = (
-    "Импортируй JSON в V2Rage / v2rayNG — в нём правила «Россия мимо VPN».\n"
-    "Одна только vless-ссылка = весь трафик через сервер."
+    "Ссылка работает и в V2Box, и в V2Rage.\n"
+    "\n"
+    "V2Rage: после импорта ссылки включи Direct Routing / обход для России "
+    "(в настройках маршрутизации) — иначе банк и VK пойдут через VPN.\n"
+    "\n"
+    "V2Box: либо то же через Flexible Routing, либо импортируй JSON как "
+    "Custom config (+ → из файла/буфера) — там правила «Россия мимо VPN» уже внутри."
 )
 
 _NO_PROXY = "localhost,127.0.0.1,::1,.local,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
@@ -336,9 +347,12 @@ def vless_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="V2Rage · iPhone", url=VLESS_IOS),
-                InlineKeyboardButton(text="v2rayNG · Android", url=VLESS_ANDROID),
-            ]
+                InlineKeyboardButton(text="V2Rage · iPhone", url=V2RAGE_IOS),
+                InlineKeyboardButton(text="V2Box · iPhone", url=V2BOX_IOS),
+            ],
+            [
+                InlineKeyboardButton(text="V2Box · Android", url=VLESS_ANDROID),
+            ],
         ]
     )
 

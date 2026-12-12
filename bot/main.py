@@ -685,7 +685,7 @@ def build_router(cfg: dict, mediator) -> Router:
         shown = f"{result.kind} «{html.escape(result.label)}»"
         menu_here = menu if result.applied else None
         qr_ok = bool(result.qr_ok)
-        qr_src = result.link if result.kind == "VLESS" and result.deliver_as == "json" else result.body
+        qr_src = result.link or result.body
         qr_png = None
         if qr_ok and qr_src:
             try:
@@ -707,27 +707,31 @@ def build_router(cfg: dict, mediator) -> Router:
                 copy_ok=bool(result.copy_ok),
                 deliver_as=result.deliver_as or "link",
                 link=result.link or "",
+                extra_json=result.extra_json or "",
             )
             sent = await rich.try_answer(message, card, reply_markup=menu_here)
         except Exception as exc:
             log.warning("could not build config card: %s", type(exc).__name__)
         if sent is None:
-            if result.kind == "VLESS" and result.deliver_as == "json":
+            if result.kind == "VLESS":
                 caption = shown
                 if result.profile_label:
                     caption += f"\nРежим: {html.escape(result.profile_label)}"
-                caption += f"\n{html.escape(ui.VLESS_DAILY_HINT)}"
-                await message.answer_document(
-                    BufferedInputFile(result.body.encode("utf-8"), filename=f"{fname}.json"),
-                    caption=caption[:1024],
-                    reply_markup=ui.vless_keyboard(),
-                )
-            elif result.kind == "VLESS":
+                caption += f"\n{html.escape(ui.VLESS_IMPORT_HINT)}"
+                if result.extra_json:
+                    caption += f"\n{html.escape(ui.VLESS_DAILY_HINT)}"
                 await message.answer(
-                    f"{shown}\n<code>{html.escape(result.body)}</code>",
+                    f"{caption}\n<code>{html.escape(result.body)}</code>",
                     link_preview_options=NO_PREVIEW,
                     reply_markup=ui.vless_keyboard(),
                 )
+                if result.extra_json:
+                    await message.answer_document(
+                        BufferedInputFile(
+                            result.extra_json.encode("utf-8"), filename=f"{fname}.json"
+                        ),
+                        caption="Опционально: Custom JSON для V2Box",
+                    )
             else:
                 caption = shown
                 if result.profile_label:
