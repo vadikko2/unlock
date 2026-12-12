@@ -263,7 +263,7 @@ def proxy_help_text(cfg: dict) -> str:
 
 VLESS_APPS = (
     "\n\nПриложения:\n"
-    'iPhone — <a href="https://apps.apple.com/app/v2box-v2ray-client/id6446814690">V2Box</a>\n'
+    'iPhone — <a href="https://apps.apple.com/ru/app/v2rage/id6761075402">V2Rage</a>\n'
     'Android — <a href="https://github.com/2dust/v2rayNG/releases/latest">v2rayNG</a>\n\n'
     "Поставь приложение, затем вставь ссылку или отсканируй QR."
 )
@@ -346,7 +346,7 @@ async def issue_vless(message: Message, name: str, cfg: dict, store: access.Stor
     )
     await message.answer_photo(
         BufferedInputFile(qr.make_qr_png(link), filename=f"{fname}.png"),
-        caption="QR — отсканируй в V2Box",
+        caption="QR — отсканируй в V2Rage",
     )
     ok, _note = await wg_reload.apply_xray_user(client, cfg)
     if ok:
@@ -389,7 +389,7 @@ def welcome(user, cfg: dict) -> str:
         "Привет! Я выдаю конфиги Amnezia и VLESS.",
         "",
         "«Конфиг Amnezia» — файл и QR для AmneziaWG.",
-        "«Конфиг VLESS» — ссылка и QR для V2Box.",
+        "«Конфиг VLESS» — ссылка и QR для V2Rage.",
     ]
     if is_owner(user, cfg):
         lines.append("«Синхронизировать с git» — сохранить новые конфиги в репозиторий.")
