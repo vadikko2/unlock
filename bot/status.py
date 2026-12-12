@@ -9,7 +9,6 @@ first and reuse the session cookie for the client list.
 from __future__ import annotations
 
 import asyncio
-import html
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -77,7 +76,7 @@ async def _proxy_egress(cfg: dict) -> str | None:
             r.raise_for_status()
             return r.text.strip()
     except Exception as e:  # noqa: BLE001
-        return f"❌ {type(e).__name__}"
+        return f"ошибка: {type(e).__name__}"
 
 
 async def _xray_up(cfg: dict) -> bool:
@@ -94,8 +93,9 @@ async def _xray_up(cfg: dict) -> bool:
     return True
 
 
-async def build_status(cfg: dict) -> str:
-    lines: list[str] = []
+async def collect(cfg: dict) -> list[tuple[str, str]]:
+    """Rows for the status table: (label, value), both plain text."""
+    lines: list[tuple[str, str]] = []
 
     wg_json = Path(cfg["WG_JSON_PATH"])
     try:
@@ -103,18 +103,18 @@ async def build_status(cfg: dict) -> str:
         clients = data.get("clients") or {}
         total = len(clients)
         enabled = sum(1 for c in clients.values() if c.get("enabled", True))
-        lines.append(f"📄 wg0.json: {enabled} из {total} клиентов включено")
+        lines.append(("Amnezia", f"{enabled} из {total} включено"))
     except Exception as e:  # noqa: BLE001
-        lines.append(f"📄 wg0.json: ❌ {html.escape(str(e))}")
+        lines.append(("Amnezia", str(e)))
 
     panel_ok = await _panel_ok(cfg)
-    lines.append("🖥 Панель amnezia: " + ("✅ доступна" if panel_ok else "❌ недоступна"))
+    lines.append(("Панель", "доступна" if panel_ok else "недоступна"))
 
     total, active = await _handshakes(cfg)
     if total is None:
-        lines.append("🔌 Онлайн-устройства: н/д (API не отдал данные)")
+        lines.append(("Онлайн", "нет данных"))
     else:
-        lines.append(f"🔌 Онлайн (handshake ≤ 2 мин): {active} из {total}")
+        lines.append(("Онлайн", f"{active} из {total}, handshake до 2 мин"))
 
     vless_path = Path(cfg.get("VLESS_CLIENTS_PATH") or "/opt/unlock/xray/clients.json")
     try:
@@ -122,17 +122,15 @@ async def build_status(cfg: dict) -> str:
         vless_clients = vless.get("clients") or {}
         vless_on = sum(1 for c in vless_clients.values() if c.get("enabled", True))
         listening = await _xray_up(cfg)
-        mark = "✅ слушает" if listening else "❌ не слушает"
-        lines.append(f"📄 VLESS: {vless_on} клиентов, {mark}")
+        listen = "слушает" if listening else "не слушает"
+        lines.append(("VLESS", f"{vless_on} клиентов, {listen}"))
     except Exception as e:  # noqa: BLE001
-        lines.append(f"📄 VLESS: ❌ {html.escape(str(e))}")
+        lines.append(("VLESS", str(e)))
 
     ip = await _proxy_egress(cfg)
     if ip is None:
-        lines.append("🌐 Прокси egress: не проверяю (нет кредов)")
-    elif ip.startswith("❌"):
-        lines.append(f"🌐 Прокси egress: {ip}")
+        lines.append(("Прокси", "нет кредов"))
     else:
-        lines.append(f"🌐 Прокси egress: ✅ выход через {ip}")
+        lines.append(("Прокси", ip))
 
-    return "\n".join(lines)
+    return lines

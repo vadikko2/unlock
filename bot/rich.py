@@ -1,0 +1,309 @@
+"""Rich messages for the bot replies.
+
+Blocks (headings, tables, code, in-message buttons, file and QR) are Bot API
+10.2. The menu, the device picker and the access decision stay on reply_markup,
+because those keyboards are edited in place. If Telegram rejects a rich
+message, the caller sends the plain HTML fallback.
+"""
+from __future__ import annotations
+
+import html
+import logging
+
+from aiogram import Bot
+from aiogram.types import (
+    BufferedInputFile,
+    CopyTextButton,
+    InlineKeyboardMarkup,
+    InputMediaDocument,
+    InputMediaPhoto,
+    InputRichBlockButtons,
+    InputRichBlockDocument,
+    InputRichBlockParagraph,
+    InputRichBlockPhoto,
+    InputRichBlockPreformatted,
+    InputRichBlockSectionHeading,
+    InputRichBlockTable,
+    InputRichMessage,
+    Message,
+    RichBlockCaption,
+    RichBlockTableCell,
+    RichMessageButton,
+)
+
+import ui
+
+log = logging.getLogger("tg-bot")
+
+
+class Card:
+    def __init__(self, message: InputRichMessage, plain: str) -> None:
+        self.message = message
+        self.plain = plain
+
+
+def _reason(exc: Exception) -> str:
+    text = str(exc).replace("\n", " ")
+    if "://" in text or len(text) > 160:
+        return type(exc).__name__
+    return f"{type(exc).__name__}: {text}"
+
+
+def _card(*blocks, plain: str, linkify: bool = False) -> Card:
+    return Card(
+        InputRichMessage(
+            blocks=list(blocks),
+            skip_entity_detection=None if linkify else True,
+        ),
+        plain,
+    )
+
+
+def _heading(text: str, size: int = 1) -> InputRichBlockSectionHeading:
+    return InputRichBlockSectionHeading(text=text, size=size)
+
+
+def _paragraph(text: str) -> InputRichBlockParagraph:
+    return InputRichBlockParagraph(text=text)
+
+
+def _pre(text: str, language: str | None = None) -> InputRichBlockPreformatted:
+    return InputRichBlockPreformatted(text=text, language=language)
+
+
+def _cell(text: str, *, header: bool = False) -> RichBlockTableCell:
+    return RichBlockTableCell(
+        text=text,
+        align="left",
+        valign="middle",
+        is_header=True if header else None,
+    )
+
+
+def _pairs(rows: list[tuple[str, str]]) -> InputRichBlockTable:
+    return InputRichBlockTable(
+        cells=[[_cell(label, header=True), _cell(value)] for label, value in rows],
+        is_bordered=True,
+        is_striped=True,
+        is_compact=True,
+    )
+
+
+def _buttons(*buttons: RichMessageButton) -> InputRichBlockButtons:
+    return InputRichBlockButtons(buttons=list(buttons), align="center")
+
+
+def _button(
+    text: str,
+    *,
+    callback_data: str | None = None,
+    url: str | None = None,
+    copy: str | None = None,
+    style: str | None = None,
+) -> RichMessageButton:
+    return RichMessageButton(
+        text=text,
+        style=style,
+        callback_data=callback_data,
+        url=url,
+        copy_text=CopyTextButton(text=copy) if copy is not None else None,
+    )
+
+
+def notice(title: str, body: str | None = None) -> Card:
+    blocks = [_heading(title)]
+    plain = title
+    if body:
+        blocks.append(_paragraph(body))
+        plain = f"{title}\n{body}"
+    return _card(*blocks, plain=html.escape(plain))
+
+
+def welcome() -> Card:
+    return _card(
+        _heading("Привет"),
+        _paragraph("Я выдаю конфиги Amnezia и VLESS. Выбери действие ниже."),
+        plain=ui.welcome(),
+    )
+
+
+def device_prompt(label: str) -> Card:
+    text = (
+        f"Какое устройство для {label}?\n"
+        "Можно нажать кнопку или написать своё имя."
+    )
+    return _card(_heading(label), _paragraph(text), plain=text)
+
+
+def name_prompt(label: str) -> Card:
+    text = f"Как назвать устройство для {label}?"
+    return _card(_heading(label), _paragraph(text), plain=text)
+
+
+def status_card(lines: list[tuple[str, str]]) -> Card:
+    plain = "\n".join(f"{html.escape(label)}: {html.escape(value)}" for label, value in lines)
+    return _card(_heading("Статус"), _pairs(lines), plain=plain or "Статус пуст.")
+
+
+def proxy_card(url: str, copy_url: str) -> Card:
+    blocks = [
+        _heading("Прокси"),
+        _paragraph("Адрес для Claude, Codex и Cursor."),
+        _pre(url),
+    ]
+    if copy_url and len(copy_url) <= ui.COPY_LIMIT:
+        blocks.append(_buttons(_button("Скопировать", copy=copy_url, style="success")))
+    blocks.append(_buttons(_button("Проверка", callback_data="px:check")))
+    blocks.append(
+        _buttons(
+            _button("Claude", callback_data="px:claude"),
+            _button("Codex", callback_data="px:codex"),
+            _button("Cursor", callback_data="px:cursor"),
+        )
+    )
+    return _card(*blocks, plain=ui.proxy_text(url))
+
+
+def snippet_card(tool: str, url: str) -> Card:
+    title, lead, language, body = ui.proxy_snippet_raw(tool, url)
+    return _card(
+        _heading(title),
+        _paragraph(lead),
+        _pre(body, language),
+        plain=ui.proxy_snippet(tool, url),
+    )
+
+
+def access_request(*, chat_type: str, title: str, added_by: str, chat_id: int) -> Card:
+    kind = "Личный чат" if chat_type == "private" else "Группа"
+    rows = [
+        ("Чат", str(title or chat_id)),
+        ("Тип", kind),
+        ("Кто", added_by or "неизвестно"),
+        ("id", str(chat_id)),
+    ]
+    return _card(
+        _heading("Новый чат"),
+        _paragraph("Бота добавили. Подтверди доступ."),
+        _pairs(rows),
+        plain=ui.request_text(
+            chat_type=chat_type, title=title, added_by=added_by, chat_id=chat_id
+        ),
+    )
+
+
+def config_notice(*, kind: str, who: str, label: str) -> Card:
+    plain = (
+        f"Новый конфиг {html.escape(kind)}.\n"
+        f"Кто: {html.escape(who)}\n"
+        f"Имя: {html.escape(label)}\n"
+        "Нужно синхронизировать с git."
+    )
+    return _card(
+        _heading("Новый конфиг"),
+        _paragraph("Нужно синхронизировать с git."),
+        _pairs([("Тип", kind), ("Кто", who), ("Имя", label)]),
+        plain=plain,
+    )
+
+
+def sync_result(*, ok: bool, note: str) -> Card:
+    title = "Синхронизация" if ok else "Синхронизация не вышла"
+    mark = "✅ " if ok else "⚠️ "
+    return _card(
+        _heading(title),
+        _paragraph(note),
+        plain=mark + html.escape(note),
+        linkify=True,
+    )
+
+
+def config_card(
+    *,
+    kind: str,
+    label: str,
+    body: str,
+    qr_png: bytes,
+    filename: str,
+) -> Card:
+    blocks: list = [_heading(kind), _paragraph(label)]
+    if kind == "VLESS":
+        blocks.append(_pre(body))
+        apps = _buttons(
+            _button("V2Rage · iPhone", url=ui.VLESS_IOS),
+            _button("v2rayNG · Android", url=ui.VLESS_ANDROID),
+        )
+        plain = f"{kind} «{html.escape(label)}»\n<code>{html.escape(body)}</code>"
+    else:
+        blocks.append(
+            InputRichBlockDocument(
+                document=InputMediaDocument(
+                    media=BufferedInputFile(body.encode("utf-8"), filename=f"{filename}.conf")
+                ),
+                caption=RichBlockCaption(text="Файл для импорта"),
+            )
+        )
+        apps = _buttons(
+            _button("AmneziaWG · iPhone", url=ui.AMNEZIA_IOS),
+            _button("AmneziaWG · Android", url=ui.AMNEZIA_ANDROID),
+        )
+        plain = f"{kind} «{html.escape(label)}»"
+    blocks.append(apps)
+    blocks.append(
+        InputRichBlockPhoto(
+            photo=InputMediaPhoto(
+                media=BufferedInputFile(qr_png, filename=f"{filename}.png")
+            ),
+            caption=RichBlockCaption(text="QR для приложения"),
+        )
+    )
+    return _card(*blocks, plain=plain)
+
+
+async def deliver(
+    message: Message,
+    card: Card,
+    *,
+    reply_markup: InlineKeyboardMarkup | None = None,
+    fallback_markup: InlineKeyboardMarkup | None = None,
+) -> Message:
+    try:
+        sent = await message.answer_rich(rich_message=card.message, reply_markup=reply_markup)
+    except Exception as exc:
+        log.warning("rich message failed: %s", _reason(exc))
+        markup = reply_markup if fallback_markup is None else fallback_markup
+        return await message.answer(card.plain, reply_markup=markup)
+    return sent
+
+
+async def deliver_chat(
+    bot: Bot,
+    chat_id: int,
+    card: Card,
+    *,
+    reply_markup: InlineKeyboardMarkup | None = None,
+    fallback_markup: InlineKeyboardMarkup | None = None,
+) -> Message:
+    try:
+        sent = await bot.send_rich_message(
+            chat_id=chat_id, rich_message=card.message, reply_markup=reply_markup
+        )
+    except Exception as exc:
+        log.warning("rich message failed: %s", _reason(exc))
+        markup = reply_markup if fallback_markup is None else fallback_markup
+        return await bot.send_message(chat_id, card.plain, reply_markup=markup)
+    return sent
+
+
+async def try_answer(
+    message: Message,
+    card: Card,
+    *,
+    reply_markup: InlineKeyboardMarkup | None = None,
+) -> Message | None:
+    """Send a rich message, or return None so the caller can send the file itself."""
+    try:
+        return await message.answer_rich(rich_message=card.message, reply_markup=reply_markup)
+    except Exception as exc:
+        log.warning("rich message failed: %s", _reason(exc))
+        return None

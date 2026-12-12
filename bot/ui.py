@@ -26,16 +26,12 @@ def safe_filename(name: str) -> str:
     return cleaned or "config"
 
 
-def welcome(*, admin: bool) -> str:
-    lines = [
-        "Привет! Я выдаю конфиги Amnezia и VLESS.",
-        "",
-        "«Конфиг Amnezia» — файл и QR. Имя устройства пришли ответом на моё сообщение.",
-        "«Конфиг VLESS» — ссылка и QR, так же ответом.",
-    ]
-    if admin:
-        lines.append("«Синхронизировать с git» — сохранить новые конфиги в репозиторий.")
-    return "\n".join(lines)
+def welcome() -> str:
+    return "Привет! Я выдаю конфиги Amnezia и VLESS."
+
+
+_NO_PROXY = "localhost,127.0.0.1,::1,.local,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+MENU_CALLBACKS = frozenset({"get_amnezia", "get_vless", "status", "proxy_help"})
 
 
 def request_text(*, chat_type: str, title: str, added_by: str, chat_id: int) -> str:
@@ -50,44 +46,57 @@ def request_text(*, chat_type: str, title: str, added_by: str, chat_id: int) -> 
     )
 
 
-def main_keyboard(*, admin: bool) -> InlineKeyboardMarkup:
-    rows = [
-        [InlineKeyboardButton(text="Конфиг Amnezia", callback_data="get_amnezia", style="primary")],
-        [InlineKeyboardButton(text="Конфиг VLESS", callback_data="get_vless", style="primary")],
-        [InlineKeyboardButton(text="Статус", callback_data="status")],
-        [
-            InlineKeyboardButton(
-                text="Подключиться к proxy", callback_data="proxy_help", style="primary"
-            )
-        ],
-    ]
-    if admin:
-        rows.append(
+def main_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="Синхронизировать с git", callback_data="sync_git", style="success"
+                    text="Конфиг Amnezia", callback_data="get_amnezia", style="primary"
                 )
-            ]
-        )
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+            ],
+            [InlineKeyboardButton(text="Конфиг VLESS", callback_data="get_vless", style="primary")],
+            [InlineKeyboardButton(text="Статус", callback_data="status")],
+            [InlineKeyboardButton(text="Подключиться к proxy", callback_data="proxy_help")],
+        ]
+    )
+
+
+def device_keyboard(kind: str) -> InlineKeyboardMarkup:
+    def data(choice: str) -> str:
+        return f"dev:{kind}:{choice}"
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="iPhone", callback_data=data("iPhone")),
+                InlineKeyboardButton(text="Android", callback_data=data("Android")),
+            ],
+            [
+                InlineKeyboardButton(text="Mac", callback_data=data("Mac")),
+                InlineKeyboardButton(text="Другое имя", callback_data=data("custom")),
+            ],
+            [InlineKeyboardButton(text="Отмена", callback_data="cancel_name")],
+        ]
+    )
 
 
 def name_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="Отмена", callback_data="cancel_name", style="danger")]
-        ],
+        inline_keyboard=[[InlineKeyboardButton(text="Отмена", callback_data="cancel_name")]],
         force_reply=True,
     )
 
 
-def prompt_state(text: str, style: str) -> InlineKeyboardMarkup:
-    """Keep force_reply: Telegram rejects edits that change it."""
+def prompt_state(text: str, style: str, *, force_reply: bool | None = None) -> InlineKeyboardMarkup:
+    """Pass force_reply only when the original message already had it.
+
+    Telegram rejects an edit that changes the field.
+    """
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text=text, style=style, disabled=DisabledButton())]
         ],
-        force_reply=True,
+        force_reply=force_reply,
     )
 
 
@@ -146,7 +155,76 @@ def freeze(markup: InlineKeyboardMarkup) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows, force_reply=markup.force_reply)
 
 
-def attach_copy(menu: InlineKeyboardMarkup, url: str) -> InlineKeyboardMarkup:
+def without_menu(markup: InlineKeyboardMarkup) -> InlineKeyboardMarkup | None:
+    rows: list[list[InlineKeyboardButton]] = []
+    for row in markup.inline_keyboard:
+        kept = [button for button in row if button.callback_data not in MENU_CALLBACKS]
+        if kept:
+            rows.append(kept)
+    if not rows:
+        return None
+    return InlineKeyboardMarkup(inline_keyboard=rows, force_reply=markup.force_reply)
+
+
+def proxy_text(url: str) -> str:
+    return f"Прокси: <code>{html.escape(url)}</code>"
+
+
+def proxy_snippet_raw(tool: str, url: str) -> tuple[str, str, str, str]:
+    """Title, lead sentence, language and the snippet body. The body is not escaped."""
+    if tool == "check":
+        return (
+            "Проверка",
+            "Вернёт внешний IP сервера.",
+            "bash",
+            f"curl -sS -x {url} https://api.ipify.org",
+        )
+    if tool == "claude":
+        body = (
+            "{\n"
+            '  "env": {\n'
+            f'    "HTTPS_PROXY": "{url}",\n'
+            f'    "HTTP_PROXY": "{url}",\n'
+            f'    "NO_PROXY": "{_NO_PROXY}"\n'
+            "  }\n"
+            "}"
+        )
+        return (
+            "Claude Code",
+            "В ~/.claude/settings.json. Остальные поля можно не трогать.",
+            "json",
+            body,
+        )
+    if tool == "codex":
+        body = (
+            f"export HTTPS_PROXY={url}\n"
+            f"export HTTP_PROXY={url}\n"
+            f"export NO_PROXY={_NO_PROXY}"
+        )
+        return ("Codex", "Перед запуском в том же терминале.", "bash", body)
+    body = (
+        f'"http.proxy": "{url}",\n'
+        '"http.proxyStrictSSL": true,\n'
+        '"http.proxySupport": "override",\n'
+        '"cursor.general.disableHttp2": true'
+    )
+    return (
+        "Cursor",
+        "Preferences → Open User Settings (JSON).",
+        "json",
+        body,
+    )
+
+
+def proxy_snippet(tool: str, url: str) -> str:
+    title, lead, _language, body = proxy_snippet_raw(tool, url)
+    return (
+        f"<b>{html.escape(title)}</b> — {html.escape(lead)}\n"
+        f"<pre>{html.escape(body)}</pre>"
+    )
+
+
+def proxy_keyboard(url: str, menu: InlineKeyboardMarkup) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     if url and len(url) <= COPY_LIMIT:
         rows.append(
@@ -158,36 +236,34 @@ def attach_copy(menu: InlineKeyboardMarkup, url: str) -> InlineKeyboardMarkup:
                 )
             ]
         )
+    rows.append([InlineKeyboardButton(text="Проверка", callback_data="px:check")])
+    rows.append(
+        [
+            InlineKeyboardButton(text="Claude", callback_data="px:claude"),
+            InlineKeyboardButton(text="Codex", callback_data="px:codex"),
+            InlineKeyboardButton(text="Cursor", callback_data="px:cursor"),
+        ]
+    )
     rows.extend(menu.inline_keyboard)
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def vless_keyboard(link: str) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = []
-    if 0 < len(link) <= COPY_LIMIT:
-        rows.append(
+def vless_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
             [
-                InlineKeyboardButton(
-                    text="Скопировать ссылку",
-                    style="success",
-                    copy_text=CopyTextButton(text=link),
-                )
+                InlineKeyboardButton(text="V2Rage · iPhone", url=VLESS_IOS),
+                InlineKeyboardButton(text="v2rayNG · Android", url=VLESS_ANDROID),
             ]
-        )
-    rows.append(
-        [
-            InlineKeyboardButton(text="V2Rage · iPhone", url=VLESS_IOS, style="primary"),
-            InlineKeyboardButton(text="v2rayNG · Android", url=VLESS_ANDROID),
         ]
     )
-    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def amnezia_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="AmneziaWG · iPhone", url=AMNEZIA_IOS, style="primary"),
+                InlineKeyboardButton(text="AmneziaWG · iPhone", url=AMNEZIA_IOS),
                 InlineKeyboardButton(text="AmneziaWG · Android", url=AMNEZIA_ANDROID),
             ]
         ]

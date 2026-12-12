@@ -60,12 +60,17 @@ class SyncResult(cqrs.Response):
     note: str
 
 
-class TextView(cqrs.Response):
-    text: str
+class StatusLine(cqrs.Response):
+    label: str
+    value: str
+
+
+class StatusView(cqrs.Response):
+    lines: list[StatusLine] = field(default_factory=list)
 
 
 class ProxyHelp(cqrs.Response):
-    text: str
+    url: str
     copy_url: str
 
 
@@ -112,7 +117,7 @@ class SyncGitCommand(cqrs.Request[SyncResult]):
     pass
 
 
-class VpnStatusQuery(cqrs.Request[TextView]):
+class VpnStatusQuery(cqrs.Request[StatusView]):
     pass
 
 
@@ -147,30 +152,8 @@ def _proxy_help(cfg: dict) -> ProxyHelp:
     domain = cfg["values"]["WG_HOST"]
     port = cfg.get("PROXY_PORT", "1080")
     url = f"http://{user}:{pwd}@{domain}:{port}"
-    no_proxy = "localhost,127.0.0.1,::1,.local,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
-    claude_json = (
-        "{\n"
-        '  "env": {\n'
-        f'    "HTTPS_PROXY": "{url}",\n'
-        f'    "HTTP_PROXY": "{url}",\n'
-        f'    "NO_PROXY": "{no_proxy}"\n'
-        "  }\n"
-        "}"
-    )
-    text = (
-        f"Прокси: <code>{url}</code>\n\n"
-        "<b>Проверка</b> — скопируй в консоль, вернёт внешний IP сервера:\n"
-        f"<pre>curl -sS -x {url} https://api.ipify.org</pre>\n"
-        "<b>Claude Code</b> — ~/.claude/settings.json (остальные поля опусти):\n"
-        f"<pre>{claude_json}</pre>\n"
-        "<b>Codex</b> — перед запуском:\n"
-        f"<pre>export HTTPS_PROXY={url}\nexport HTTP_PROXY={url}\nexport NO_PROXY={no_proxy}</pre>\n"
-        "<b>Cursor</b> — Preferences → Open User Settings (JSON):\n"
-        f"<pre>\"http.proxy\": \"{url}\",\n\"http.proxyStrictSSL\": true,\n"
-        "\"http.proxySupport\": \"override\",\n\"cursor.general.disableHttp2\": true</pre>"
-    )
     copy_url = url if user and pwd and len(url) <= 256 else ""
-    return ProxyHelp(text=text, copy_url=copy_url)
+    return ProxyHelp(url=url, copy_url=copy_url)
 
 
 class RememberOwnerHandler(cqrs.RequestHandler[RememberOwnerCommand]):
@@ -237,10 +220,7 @@ class IssueAmneziaHandler(cqrs.RequestHandler[IssueAmneziaCommand]):
         except Exception:
             log.exception("amnezia panel create failed")
             return IssuedConfig(ok=False, kind="Amnezia")
-        label = result.get("name") or name
-        return IssuedConfig(
-            ok=True, kind="Amnezia", label=label, body=result["conf"], applied=True
-        )
+        return IssuedConfig(ok=True, kind="Amnezia", label=name, body=result["conf"], applied=True)
 
 
 class IssueVlessHandler(cqrs.RequestHandler[IssueVlessCommand]):
@@ -262,12 +242,11 @@ class IssueVlessHandler(cqrs.RequestHandler[IssueVlessCommand]):
             await asyncio.to_thread(vless.render, self._deps.cfg)
         except Exception:
             log.exception("vless render failed")
-            return IssuedConfig(ok=False, kind="VLESS", label=client.get("name") or name)
-        label = client.get("name") or name
+            return IssuedConfig(ok=False, kind="VLESS", label=name)
         applied, _note = await wg_reload.apply_xray_user(client, self._deps.cfg)
         if not applied:
-            log.error("vless apply failed for %s", label)
-        return IssuedConfig(ok=True, kind="VLESS", label=label, body=link, applied=applied)
+            log.error("vless apply failed for %s", client.get("name") or name)
+        return IssuedConfig(ok=True, kind="VLESS", label=name, body=link, applied=applied)
 
 
 class SyncGitHandler(cqrs.RequestHandler[SyncGitCommand]):
@@ -284,7 +263,8 @@ class VpnStatusHandler(cqrs.RequestHandler[VpnStatusQuery]):
         self._deps = deps
 
     async def handle(self, request: VpnStatusQuery):
-        return TextView(text=await status_mod.build_status(self._deps.cfg))
+        rows = await status_mod.collect(self._deps.cfg)
+        return StatusView(lines=[StatusLine(label=label, value=value) for label, value in rows])
 
 
 class ProxyHelpHandler(cqrs.RequestHandler[ProxyHelpQuery]):

@@ -31,6 +31,7 @@ from aiogram.types import (
 import access
 import engine
 import qr
+import rich
 import ui
 
 logging.basicConfig(
@@ -140,7 +141,7 @@ async def _fanout(bot: Bot, mediator, notices: engine.Notices) -> None:
         return
     for notice in notices.notices:
         sent = False
-        text = ui.request_text(
+        card = rich.access_request(
             chat_type=notice.chat_type,
             title=notice.title,
             added_by=notice.added_by,
@@ -149,7 +150,7 @@ async def _fanout(bot: Bot, mediator, notices: engine.Notices) -> None:
         markup = ui.decision_keyboard(notice.chat_id)
         for owner_chat in notices.owner_chat_ids:
             try:
-                await bot.send_message(owner_chat, text, reply_markup=markup)
+                await rich.deliver_chat(bot, owner_chat, card, reply_markup=markup)
                 sent = True
             except Exception:
                 log.exception("failed to notify owner chat=%s", owner_chat)
@@ -157,32 +158,91 @@ async def _fanout(bot: Bot, mediator, notices: engine.Notices) -> None:
             await mediator.send(engine.MarkNotifiedCommand(chat_id=notice.chat_id))
 
 
-async def _set_prompt(bot: Bot, chat_id: int, prompt_id: int | None, text: str, style: str) -> None:
+async def _delete_message(bot: Bot, chat_id: int, message_id: int | None) -> None:
+    if not message_id:
+        return
+    try:
+        await bot.delete_message(chat_id, message_id)
+    except Exception:
+        log.debug("could not delete message chat=%s id=%s", chat_id, message_id, exc_info=True)
+
+
+async def _set_prompt(
+    bot: Bot,
+    chat_id: int,
+    prompt_id: int | None,
+    text: str,
+    style: str,
+    *,
+    force_reply: bool = False,
+) -> None:
     if not prompt_id:
         return
     try:
         await bot.edit_message_reply_markup(
             chat_id=chat_id,
             message_id=prompt_id,
-            reply_markup=ui.prompt_state(text, style),
+            reply_markup=ui.prompt_state(text, style, force_reply=True if force_reply else None),
         )
     except Exception:
         log.debug("could not update name prompt chat=%s", chat_id, exc_info=True)
+
+
+async def _settle_prompt(
+    bot: Bot,
+    chat_id: int,
+    prompt_id: int | None,
+    text: str,
+    button: str,
+    style: str,
+    *,
+    force_reply: bool = False,
+) -> None:
+    if not prompt_id:
+        return
+    markup = ui.prompt_state(button, style, force_reply=True if force_reply else None)
+    try:
+        await bot.edit_message_text(text, chat_id=chat_id, message_id=prompt_id, reply_markup=markup)
+    except Exception:
+        await _set_prompt(bot, chat_id, prompt_id, button, style, force_reply=force_reply)
+
+
+async def _take_menu(message: Message | None) -> None:
+    if not isinstance(message, Message) or not message.reply_markup:
+        return
+    try:
+        await message.edit_reply_markup(reply_markup=ui.without_menu(message.reply_markup))
+    except Exception:
+        log.debug("could not move menu", exc_info=True)
+
+
+async def _restore_menu(bot: Bot, chat_id: int, message_id: int | None, *, menu_only: bool) -> None:
+    if menu_only and message_id:
+        try:
+            await bot.edit_message_reply_markup(
+                chat_id=chat_id,
+                message_id=message_id,
+                reply_markup=ui.main_keyboard(),
+            )
+            return
+        except Exception:
+            log.debug("could not restore menu chat=%s", chat_id, exc_info=True)
+    await rich.deliver_chat(
+        bot,
+        chat_id,
+        rich.notice("Меню", "Выбери действие ниже."),
+        reply_markup=ui.main_keyboard(),
+    )
 
 
 async def _notify_config_created(bot: Bot, mediator, user, *, kind: str, label: str) -> None:
     owners = await mediator.send(engine.OwnerChatsQuery())
     if not owners.chat_ids:
         return
-    text = (
-        f"Новый конфиг {html.escape(kind)}.\n"
-        f"Кто: {html.escape(_user_label(user))}\n"
-        f"Имя: {html.escape(label)}\n"
-        "Нужно синхронизировать с git."
-    )
+    card = rich.config_notice(kind=kind, who=_user_label(user), label=label)
     for owner_chat in owners.chat_ids:
         try:
-            await bot.send_message(owner_chat, text, reply_markup=ui.sync_keyboard())
+            await rich.deliver_chat(bot, owner_chat, card, reply_markup=ui.sync_keyboard())
         except Exception:
             log.exception("failed to notify owner chat=%s about config", owner_chat)
 
@@ -244,11 +304,20 @@ class AccessMiddleware(BaseMiddleware):
             await event.answer(text, show_alert=True)
             return
         if status == "denied":
-            await event.answer("Владелец не подтвердил доступ к этому чату.")
+            await rich.deliver(
+                event,
+                rich.notice("Доступ закрыт", "Владелец не подтвердил доступ к этому чату."),
+            )
         elif status == "created":
-            await event.answer("Запрос отправлен владельцу. Напишу, когда он подтвердит.")
+            await rich.deliver(
+                event,
+                rich.notice("Запрос отправлен", "Напишу, когда владелец подтвердит."),
+            )
         else:
-            await event.answer("Жду подтверждения владельца.")
+            await rich.deliver(
+                event,
+                rich.notice("Жду подтверждения", "Владелец ещё не открыл доступ."),
+            )
         return
 
 
@@ -262,8 +331,8 @@ def build_router(cfg: dict, mediator) -> Router:
     router.message.outer_middleware(gate)
     router.callback_query.outer_middleware(gate)
 
-    def menu_for(user) -> InlineKeyboardMarkup:
-        return ui.main_keyboard(admin=is_owner(user, cfg))
+    def menu_for(_user=None) -> InlineKeyboardMarkup:
+        return ui.main_keyboard()
 
     @router.my_chat_member()
     async def on_bot_added(event: ChatMemberUpdated):
@@ -276,9 +345,10 @@ def build_router(cfg: dict, mediator) -> Router:
                 await mediator.send(
                     engine.DecideAccessCommand(chat_id=event.chat.id, allow=True)
                 )
-                await event.bot.send_message(
+                await rich.deliver_chat(
+                    event.bot,
                     event.chat.id,
-                    "Доступ открыт.",
+                    rich.notice("Доступ открыт"),
                     reply_markup=menu_for(event.from_user),
                 )
                 return
@@ -290,15 +360,17 @@ def build_router(cfg: dict, mediator) -> Router:
             )
             await _fanout(event.bot, mediator, opened)
             if opened.state == "approved":
-                await event.bot.send_message(
+                await rich.deliver_chat(
+                    event.bot,
                     event.chat.id,
-                    "Доступ к этому чату уже открыт.",
+                    rich.notice("Доступ открыт", "Этот чат уже подтверждён."),
                     reply_markup=menu_for(None),
                 )
             elif opened.state == "created":
-                await event.bot.send_message(
+                await rich.deliver_chat(
+                    event.bot,
                     event.chat.id,
-                    "Запрос отправлен владельцу. Напишу, когда он подтвердит.",
+                    rich.notice("Запрос отправлен", "Напишу, когда владелец подтвердит."),
                 )
         except Exception:
             log.exception("failed to handle bot add chat=%s", event.chat.id)
@@ -318,175 +390,323 @@ def build_router(cfg: dict, mediator) -> Router:
         await mediator.send(engine.DecideAccessCommand(chat_id=chat_id, allow=allow))
         if allow:
             await cb.answer("Разрешил")
-            note = "✅ Доступ открыт"
+            note = rich.notice("Доступ открыт")
         else:
             await cb.answer("Отклонил")
-            note = "❌ Доступ закрыт"
+            note = rich.notice("Доступ закрыт")
         if isinstance(cb.message, Message):
             try:
                 await cb.message.edit_reply_markup(reply_markup=ui.outcome_keyboard(allowed=allow))
             except Exception:
                 log.debug("could not settle access keyboard", exc_info=True)
-            await cb.message.answer(note)
+            await rich.deliver(cb.message, note)
         try:
             if allow:
-                await cb.bot.send_message(
+                await rich.deliver_chat(
+                    cb.bot,
                     chat_id,
-                    "Владелец подтвердил доступ.",
+                    rich.notice("Доступ открыт", "Можно запрашивать конфиги."),
                     reply_markup=menu_for(None),
                 )
             else:
-                await cb.bot.send_message(chat_id, "Владелец не подтвердил доступ.")
+                await rich.deliver_chat(
+                    cb.bot,
+                    chat_id,
+                    rich.notice("Доступ закрыт", "Владелец не подтвердил доступ."),
+                )
         except Exception:
             log.exception("could not message chat=%s after decision", chat_id)
 
-    @router.message(CommandStart())
-    async def on_start(message: Message, state: FSMContext):
+    async def dismiss_picker(bot: Bot, chat_id: int, state: FSMContext) -> None:
+        data = await state.get_data()
         await state.clear()
-        await message.answer(
-            ui.welcome(admin=is_owner(message.from_user, cfg)),
-            reply_markup=menu_for(message.from_user),
-        )
+        await _delete_message(bot, chat_id, data.get("prompt_id"))
 
-    async def ask_name(cb: CallbackQuery, state: FSMContext, kind: str) -> None:
+    async def begin_pick(cb: CallbackQuery, state: FSMContext, kind: str) -> None:
         await cb.answer()
         if not isinstance(cb.message, Message):
             return
+        data = await state.get_data()
+        if data.get("prompt_id"):
+            await _delete_message(cb.bot, cb.message.chat.id, data["prompt_id"])
+        kept = ui.without_menu(cb.message.reply_markup) if cb.message.reply_markup else None
+        await _take_menu(cb.message)
         label = "Amnezia" if kind == "amnezia" else "VLESS"
-        sent = await cb.message.answer(
-            f"Как назвать устройство для {label}?\nНапиши имя ответом на это сообщение.",
-            reply_markup=ui.name_keyboard(),
+        sent = await rich.deliver(
+            cb.message,
+            rich.device_prompt(label),
+            reply_markup=ui.device_keyboard(kind),
         )
         await state.set_state(ConfigForm.name)
-        await state.update_data(kind=kind, prompt_id=sent.message_id)
+        await state.update_data(
+            kind=kind,
+            prompt_id=sent.message_id,
+            menu_message_id=cb.message.message_id,
+            menu_only=kept is None,
+            force_reply=False,
+        )
+
+    @router.message(CommandStart())
+    async def on_start(message: Message, state: FSMContext):
+        await dismiss_picker(message.bot, message.chat.id, state)
+        await rich.deliver(message, rich.welcome(), reply_markup=menu_for())
 
     @router.callback_query(F.data == "get_amnezia")
     async def on_get_amnezia(cb: CallbackQuery, state: FSMContext):
-        await ask_name(cb, state, "amnezia")
+        await begin_pick(cb, state, "amnezia")
 
     @router.callback_query(F.data == "get_vless")
     async def on_get_vless(cb: CallbackQuery, state: FSMContext):
-        await ask_name(cb, state, "vless")
+        await begin_pick(cb, state, "vless")
 
     @router.callback_query(F.data == "status")
-    async def on_status(cb: CallbackQuery):
-        await cb.answer()
+    async def on_status(cb: CallbackQuery, state: FSMContext):
+        await cb.answer("Проверяю…")
         if not isinstance(cb.message, Message):
             return
-        restore = menu_for(cb.from_user)
-        async with _frozen_menu(cb.message):
-            await cb.message.answer("Проверяю…")
-            view = await mediator.send(engine.VpnStatusQuery())
-            await cb.message.answer(view.text, reply_markup=restore)
+        await dismiss_picker(cb.bot, cb.message.chat.id, state)
+        view = await mediator.send(engine.VpnStatusQuery())
+        await _take_menu(cb.message)
+        await rich.deliver(
+            cb.message,
+            rich.status_card([(line.label, line.value) for line in view.lines]),
+            reply_markup=menu_for(),
+        )
 
     @router.callback_query(F.data == "sync_git")
-    async def on_sync_git(cb: CallbackQuery):
+    async def on_sync_git(cb: CallbackQuery, state: FSMContext):
         if not is_owner(cb.from_user, cfg):
             await cb.answer("Это только для владельца", show_alert=True)
             return
-        await cb.answer()
+        await cb.answer("Синхронизирую…")
         if not isinstance(cb.message, Message):
             return
-        restore = menu_for(cb.from_user)
+        await dismiss_picker(cb.bot, cb.message.chat.id, state)
         async with _frozen_menu(cb.message):
-            await cb.message.answer("Синхронизирую конфиги в git…")
             result = await mediator.send(engine.SyncGitCommand())
-            await cb.message.answer(
-                ("✅ " if result.ok else "⚠️ ") + result.note,
-                reply_markup=restore,
-            )
+        await _take_menu(cb.message)
+        await rich.deliver(
+            cb.message,
+            rich.sync_result(ok=result.ok, note=result.note),
+            reply_markup=menu_for(),
+        )
 
     @router.callback_query(F.data == "proxy_help")
-    async def on_proxy_help(cb: CallbackQuery):
+    async def on_proxy_help(cb: CallbackQuery, state: FSMContext):
         await cb.answer()
         if not isinstance(cb.message, Message):
             return
-        restore = menu_for(cb.from_user)
-        async with _frozen_menu(cb.message):
-            help_view = await mediator.send(engine.ProxyHelpQuery())
-            await cb.message.answer(
-                help_view.text,
-                reply_markup=ui.attach_copy(restore, help_view.copy_url),
-            )
+        await dismiss_picker(cb.bot, cb.message.chat.id, state)
+        help_view = await mediator.send(engine.ProxyHelpQuery())
+        await _take_menu(cb.message)
+        await rich.deliver(
+            cb.message,
+            rich.proxy_card(help_view.url, help_view.copy_url),
+            reply_markup=menu_for(),
+            fallback_markup=ui.proxy_keyboard(help_view.copy_url, menu_for()),
+        )
 
-    async def issue(message: Message, name: str, kind: str, prompt_id: int | None) -> None:
-        await _set_prompt(message.bot, message.chat.id, prompt_id, "Создаю…", "primary")
+    @router.callback_query(F.data.startswith("px:"))
+    async def on_proxy_snippet(cb: CallbackQuery, state: FSMContext):
+        tool = (cb.data or "").split(":", 1)[-1]
+        if tool not in {"check", "claude", "codex", "cursor"}:
+            await cb.answer()
+            return
+        await cb.answer()
+        if not isinstance(cb.message, Message):
+            return
+        await dismiss_picker(cb.bot, cb.message.chat.id, state)
+        help_view = await mediator.send(engine.ProxyHelpQuery())
+        await _take_menu(cb.message)
+        await rich.deliver(
+            cb.message,
+            rich.snippet_card(tool, help_view.url),
+            reply_markup=menu_for(),
+        )
+
+    async def issue(
+        message: Message,
+        name: str,
+        kind: str,
+        prompt_id: int | None,
+        *,
+        force_reply: bool,
+    ) -> None:
+        await _set_prompt(
+            message.bot, message.chat.id, prompt_id, "Создаю…", "primary", force_reply=force_reply
+        )
         if kind == "vless":
             result = await mediator.send(engine.IssueVlessCommand(name=name))
         else:
             result = await mediator.send(engine.IssueAmneziaCommand(name=name))
+        menu = menu_for()
         if not result.ok or not result.body:
-            fail = "❌ Не удалось создать VLESS." if kind == "vless" else "❌ Не удалось создать конфиг."
-            await message.answer(fail)
-            await _set_prompt(message.bot, message.chat.id, prompt_id, "Не вышло", "danger")
+            body = (
+                "Не удалось создать VLESS."
+                if kind == "vless"
+                else "Не удалось создать конфиг."
+            )
+            await rich.deliver(message, rich.notice("Не вышло", body), reply_markup=menu)
+            await _set_prompt(
+                message.bot, message.chat.id, prompt_id, "Не вышло", "danger", force_reply=force_reply
+            )
             return
         fname = ui.safe_filename(result.label)
-        if result.kind == "VLESS":
-            await message.answer(
-                f"VLESS «{html.escape(result.label)}»\n"
-                f"<code>{html.escape(result.body)}</code>\n\n"
-                "Поставь приложение, вставь ссылку или отсканируй QR.",
-                link_preview_options=NO_PREVIEW,
-                reply_markup=ui.vless_keyboard(result.body),
+        shown = f"{result.kind} «{html.escape(result.label)}»"
+        menu_here = menu if result.applied else None
+        sent = None
+        try:
+            card = rich.config_card(
+                kind=result.kind,
+                label=result.label,
+                body=result.body,
+                qr_png=qr.make_qr_png(result.body),
+                filename=fname,
             )
+            sent = await rich.try_answer(message, card, reply_markup=menu_here)
+        except Exception as exc:
+            log.warning("could not build config card: %s", type(exc).__name__)
+        if sent is None:
+            if result.kind == "VLESS":
+                await message.answer(
+                    f"{shown}\n<code>{html.escape(result.body)}</code>",
+                    link_preview_options=NO_PREVIEW,
+                    reply_markup=ui.vless_keyboard(),
+                )
+            else:
+                await message.answer_document(
+                    BufferedInputFile(result.body.encode("utf-8"), filename=f"{fname}.conf"),
+                    caption=shown,
+                    reply_markup=ui.amnezia_keyboard(),
+                )
             await message.answer_photo(
                 BufferedInputFile(qr.make_qr_png(result.body), filename=f"{fname}.png"),
-                caption="QR — отсканируй в V2Rage",
-            )
-        else:
-            await message.answer_document(
-                BufferedInputFile(result.body.encode("utf-8"), filename=f"{fname}.conf"),
-                caption=f"Конфиг «{html.escape(result.label)}»\nИмпортируй файл или отсканируй QR.",
-                reply_markup=ui.amnezia_keyboard(),
-            )
-            await message.answer_photo(
-                BufferedInputFile(qr.make_qr_png(result.body), filename=f"{fname}.png"),
-                caption="QR — отсканируй в Amnezia",
+                caption="QR для приложения",
+                reply_markup=menu_here,
             )
         if result.applied:
-            await message.answer("✅ Готово.", reply_markup=menu_for(message.from_user))
+            await _settle_prompt(
+                message.bot,
+                message.chat.id,
+                prompt_id,
+                shown,
+                "Готово",
+                "success",
+                force_reply=force_reply,
+            )
             await _notify_config_created(
                 message.bot, mediator, message.from_user, kind=result.kind, label=result.label
             )
-            await _set_prompt(message.bot, message.chat.id, prompt_id, "Готово", "success")
         else:
-            await message.answer("❌ Не удалось применить VLESS.")
-            await _set_prompt(message.bot, message.chat.id, prompt_id, "Не применилось", "danger")
+            await rich.deliver(
+                message,
+                rich.notice("Не применилось", "Конфиг создан, но Xray его не принял."),
+                reply_markup=menu,
+            )
+            await _set_prompt(
+                message.bot,
+                message.chat.id,
+                prompt_id,
+                "Не применилось",
+                "danger",
+                force_reply=force_reply,
+            )
+
+    @router.callback_query(F.data.startswith("dev:"))
+    async def on_device(cb: CallbackQuery, state: FSMContext):
+        try:
+            _, kind, choice = (cb.data or "").split(":", 2)
+        except ValueError:
+            await cb.answer()
+            return
+        if kind not in {"amnezia", "vless"}:
+            await cb.answer()
+            return
+        await cb.answer()
+        if not isinstance(cb.message, Message):
+            return
+        data = await state.get_data()
+        if choice == "custom":
+            label = "Amnezia" if kind == "amnezia" else "VLESS"
+            sent = await rich.deliver(
+                cb.message,
+                rich.name_prompt(label),
+                reply_markup=ui.name_keyboard(),
+            )
+            try:
+                await cb.message.delete()
+            except Exception:
+                log.debug("could not delete device picker", exc_info=True)
+                try:
+                    await cb.message.edit_reply_markup(reply_markup=None)
+                except Exception:
+                    log.debug("could not clear device picker", exc_info=True)
+            await state.set_state(ConfigForm.name)
+            await state.update_data(
+                kind=kind,
+                prompt_id=sent.message_id,
+                force_reply=True,
+                menu_message_id=data.get("menu_message_id"),
+                menu_only=data.get("menu_only", True),
+            )
+            return
+        if choice not in {"iPhone", "Android", "Mac"}:
+            return
+        await state.clear()
+        await issue(
+            cb.message,
+            choice,
+            kind,
+            cb.message.message_id,
+            force_reply=False,
+        )
 
     @router.message(ConfigForm.name, F.text)
     async def on_name(message: Message, state: FSMContext):
+        name = (message.text or "").strip()[:50]
+        if not name:
+            await rich.deliver(
+                message,
+                rich.notice("Имя пустое", "Напиши ещё раз или нажми «Отмена»."),
+            )
+            return
         data = await state.get_data()
         await state.clear()
         kind = _prompt_kind(message.reply_to_message) or data.get("kind") or "amnezia"
         prompt_id = data.get("prompt_id")
         if _prompt_kind(message.reply_to_message) and message.reply_to_message:
             prompt_id = message.reply_to_message.message_id
-        name = (message.text or "").strip()[:50]
-        if not name:
-            await message.answer("Имя пустое. Нажми кнопку конфига ещё раз.")
-            await _set_prompt(message.bot, message.chat.id, prompt_id, "Отмена", "danger")
-            return
-        await issue(message, name, kind, prompt_id)
+        await issue(
+            message,
+            name,
+            kind,
+            prompt_id,
+            force_reply=bool(data.get("force_reply")),
+        )
 
     @router.callback_query(F.data == "cancel_name")
     async def on_cancel_name(cb: CallbackQuery, state: FSMContext):
+        data = await state.get_data()
         await state.clear()
         await cb.answer("Отменил")
-        if isinstance(cb.message, Message):
-            chat_id = cb.message.chat.id
-            try:
-                await cb.message.delete()
-            except Exception:
-                log.debug("could not delete name prompt", exc_info=True)
-            await cb.bot.send_message(chat_id, "Ок, отменил.", reply_markup=menu_for(cb.from_user))
+        if not isinstance(cb.message, Message):
+            return
+        await _delete_message(cb.bot, cb.message.chat.id, cb.message.message_id)
+        await _restore_menu(
+            cb.bot,
+            cb.message.chat.id,
+            data.get("menu_message_id"),
+            menu_only=bool(data.get("menu_only", True)),
+        )
 
     @router.message(F.text, StateFilter(None))
     async def on_plain_text(message: Message):
         if (message.text or "").startswith("/"):
             return
-        await message.answer(
-            "Нажми «Конфиг Amnezia» или «Конфиг VLESS».",
-            reply_markup=menu_for(message.from_user),
+        await rich.deliver(
+            message,
+            rich.notice("Нужна кнопка", "Нажми «Конфиг Amnezia» или «Конфиг VLESS»."),
+            reply_markup=menu_for(),
         )
 
     return router
