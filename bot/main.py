@@ -116,6 +116,15 @@ def _chat_fields(chat, user) -> dict:
     }
 
 
+def _owner_login(user) -> str:
+    """Telegram @login, or id123 when the account has no username."""
+    if not user:
+        return ""
+    if user.username:
+        return user.username
+    return f"id{user.id}"
+
+
 def _user_label(user) -> str:
     if not user:
         return "неизвестно"
@@ -235,11 +244,13 @@ async def _restore_menu(bot: Bot, chat_id: int, message_id: int | None, *, menu_
     )
 
 
-async def _notify_config_created(bot: Bot, mediator, user, *, kind: str, label: str) -> None:
+async def _notify_config_created(
+    bot: Bot, mediator, user, *, kind: str, label: str, stored: str
+) -> None:
     owners = await mediator.send(engine.OwnerChatsQuery())
     if not owners.chat_ids:
         return
-    card = rich.config_notice(kind=kind, who=_user_label(user), label=label)
+    card = rich.config_notice(kind=kind, who=_user_label(user), label=label, stored=stored)
     for owner_chat in owners.chat_ids:
         try:
             await rich.deliver_chat(bot, owner_chat, card, reply_markup=ui.sync_keyboard())
@@ -535,10 +546,11 @@ def build_router(cfg: dict, mediator) -> Router:
         await _set_prompt(
             message.bot, message.chat.id, prompt_id, "Создаю…", "primary", force_reply=force_reply
         )
+        owner = _owner_login(message.from_user)
         if kind == "vless":
-            result = await mediator.send(engine.IssueVlessCommand(name=name))
+            result = await mediator.send(engine.IssueVlessCommand(name=name, owner=owner))
         else:
-            result = await mediator.send(engine.IssueAmneziaCommand(name=name))
+            result = await mediator.send(engine.IssueAmneziaCommand(name=name, owner=owner))
         menu = menu_for()
         if not result.ok or not result.body:
             body = (
@@ -595,7 +607,12 @@ def build_router(cfg: dict, mediator) -> Router:
                 force_reply=force_reply,
             )
             await _notify_config_created(
-                message.bot, mediator, message.from_user, kind=result.kind, label=result.label
+                message.bot,
+                mediator,
+                message.from_user,
+                kind=result.kind,
+                label=result.label,
+                stored=result.stored,
             )
         else:
             await rich.deliver(

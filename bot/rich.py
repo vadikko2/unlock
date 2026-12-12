@@ -192,17 +192,21 @@ def access_request(*, chat_type: str, title: str, added_by: str, chat_id: int) -
     )
 
 
-def config_notice(*, kind: str, who: str, label: str) -> Card:
+def config_notice(*, kind: str, who: str, label: str, stored: str = "") -> Card:
+    rows = [("Тип", kind), ("Кто", who), ("Имя", label)]
+    if stored:
+        rows.append(("На сервере", stored))
     plain = (
         f"Новый конфиг {html.escape(kind)}.\n"
         f"Кто: {html.escape(who)}\n"
         f"Имя: {html.escape(label)}\n"
-        "Нужно синхронизировать с git."
+        + (f"На сервере: {html.escape(stored)}\n" if stored else "")
+        + "Нужно синхронизировать с git."
     )
     return _card(
         _heading("Новый конфиг"),
         _paragraph("Нужно синхронизировать с git."),
-        _pairs([("Тип", kind), ("Кто", who), ("Имя", label)]),
+        _pairs(rows),
         plain=plain,
     )
 

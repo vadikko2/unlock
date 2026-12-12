@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-def share_link(client: dict, cfg: dict) -> str:
+def share_link(client: dict, cfg: dict, *, label: str = "") -> str:
     host = cfg["values"]["WG_HOST"]
     port = str(cfg.get("VLESS_PORT") or "443")
     pbk = (cfg.get("VLESS_PUBLIC_KEY") or "").strip()
@@ -37,7 +37,8 @@ def share_link(client: dict, cfg: dict) -> str:
         },
         quote_via=urllib.parse.quote,
     )
-    name = urllib.parse.quote(client.get("name") or "vless")
+    shown = (label or client.get("name") or "vless").strip() or "vless"
+    name = urllib.parse.quote(shown)
     return f"vless://{client['id']}@{host}:{port}?{query}#{name}"
 
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from dataclasses import field
 from pathlib import Path
 
@@ -51,6 +52,7 @@ class IssuedConfig(cqrs.Response):
     ok: bool
     kind: str
     label: str = ""
+    stored: str = ""
     body: str = ""
     applied: bool = False
 
@@ -107,10 +109,12 @@ class DecideAccessCommand(cqrs.Request[AccessDecision]):
 
 class IssueAmneziaCommand(cqrs.Request[IssuedConfig]):
     name: str
+    owner: str = ""
 
 
 class IssueVlessCommand(cqrs.Request[IssuedConfig]):
     name: str
+    owner: str = ""
 
 
 class SyncGitCommand(cqrs.Request[SyncResult]):
@@ -131,6 +135,17 @@ class ChatAccessQuery(cqrs.Request[ChatAccess]):
 
 class OwnerChatsQuery(cqrs.Request[OwnerChats]):
     pass
+
+
+def _owner_token(raw: str) -> str:
+    """Telegram login safe to embed in a peer name. Falls back to id123 or unknown."""
+    token = re.sub(r"[^a-z0-9_]", "", (raw or "").lower())
+    return (token or "unknown")[:32]
+
+
+def _stored_name(owner: str, device: str) -> str:
+    """Server-side peer name: login, then the name the user picked."""
+    return f"{_owner_token(owner)}-{device}"
 
 
 def _pending(store: access.Store) -> Notices:
@@ -215,12 +230,20 @@ class IssueAmneziaHandler(cqrs.RequestHandler[IssueAmneziaCommand]):
         name = request.name.strip()[:50]
         if not name:
             return IssuedConfig(ok=False, kind="Amnezia")
+        stored = _stored_name(request.owner, name)
         try:
-            result = await amnezia.create_via_panel(self._deps.cfg, name)
+            result = await amnezia.create_via_panel(self._deps.cfg, stored)
         except Exception:
             log.exception("amnezia panel create failed")
             return IssuedConfig(ok=False, kind="Amnezia")
-        return IssuedConfig(ok=True, kind="Amnezia", label=name, body=result["conf"], applied=True)
+        return IssuedConfig(
+            ok=True,
+            kind="Amnezia",
+            label=name,
+            stored=result["name"],
+            body=result["conf"],
+            applied=True,
+        )
 
 
 class IssueVlessHandler(cqrs.RequestHandler[IssueVlessCommand]):
@@ -231,10 +254,11 @@ class IssueVlessHandler(cqrs.RequestHandler[IssueVlessCommand]):
         name = request.name.strip()[:50]
         if not name:
             return IssuedConfig(ok=False, kind="VLESS")
+        stored = _stored_name(request.owner, name)
         path = Path(self._deps.cfg["VLESS_CLIENTS_PATH"])
         try:
-            client = await asyncio.to_thread(vless.add_client, path, name)
-            link = vless.share_link(client, self._deps.cfg)
+            client = await asyncio.to_thread(vless.add_client, path, stored)
+            link = vless.share_link(client, self._deps.cfg, label=name)
         except Exception:
             log.exception("vless add_client failed")
             return IssuedConfig(ok=False, kind="VLESS")
@@ -242,11 +266,18 @@ class IssueVlessHandler(cqrs.RequestHandler[IssueVlessCommand]):
             await asyncio.to_thread(vless.render, self._deps.cfg)
         except Exception:
             log.exception("vless render failed")
-            return IssuedConfig(ok=False, kind="VLESS", label=name)
+            return IssuedConfig(ok=False, kind="VLESS", label=name, stored=client.get("name") or stored)
         applied, _note = await wg_reload.apply_xray_user(client, self._deps.cfg)
         if not applied:
-            log.error("vless apply failed for %s", client.get("name") or name)
-        return IssuedConfig(ok=True, kind="VLESS", label=name, body=link, applied=applied)
+            log.error("vless apply failed for %s", client.get("name") or stored)
+        return IssuedConfig(
+            ok=True,
+            kind="VLESS",
+            label=name,
+            stored=client.get("name") or stored,
+            body=link,
+            applied=applied,
+        )
 
 
 class SyncGitHandler(cqrs.RequestHandler[SyncGitCommand]):
