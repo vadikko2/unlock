@@ -52,7 +52,7 @@ make build-client-routing                 # writes amnezia/build/ (gitignored)
 # or: docker compose build tg-bot         # bakes /app/routing into the image
 ```
 
-Only **new** issues pick up YAML changes; already-imported clients must re-import. IPv6 is not in `AllowedIPs` today. `domain:` entries are resolved at compile time and can go stale.
+Only **new** issues pick up YAML changes; already-imported clients must re-import. IPv6 is not in `AllowedIPs` today. `domain:` entries are resolved at compile time and can go stale. Country excludes are coarsened (`exclude_coarsen_prefix`) so Android AmneziaWG stays under Binder’s size limit (~400 AllowedIPs); a few non-RU prefixes may be excluded with RU as a side effect.
 
 ---
 

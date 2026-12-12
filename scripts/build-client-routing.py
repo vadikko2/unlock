@@ -32,6 +32,8 @@ PRIVATE_V4 = [
 # Rough WireGuard/Amnezia header size without AllowedIPs (keys + Jc/H* lines).
 CONF_OVERHEAD = 700
 QR_BUDGET = 2200
+# Android Binder ~1MB; tens of thousands of AllowedIPs → TransactionTooLargeException.
+DEFAULT_MAX_ALLOWED_CIDRS = 400
 IPDENY_URL = "https://www.ipdeny.com/ipblocks/data/aggregated/{cc}-aggregated.zone"
 
 
@@ -186,6 +188,23 @@ def _union(nets: list[IPv4Network]) -> list[IPv4Network]:
     return list(collapse_addresses(nets))
 
 
+def _coarsen(nets: list[IPv4Network], prefix: int) -> list[IPv4Network]:
+    """Expand networks to at most `prefix` (larger blocks), then collapse.
+
+    Over-approximates excludes so the AllowedIPs complement stays small enough
+    for AmneziaWG on Android (TransactionTooLargeException otherwise).
+    """
+    if prefix < 0 or prefix > 32:
+        raise SystemExit(f"exclude_coarsen_prefix out of range: {prefix}")
+    out: list[IPv4Network] = []
+    for net in nets:
+        if net.prefixlen > prefix:
+            out.append(net.supernet(new_prefix=prefix))
+        else:
+            out.append(net)
+    return _union(out)
+
+
 def _subtract(base: list[IPv4Network], remove: list[IPv4Network]) -> list[IPv4Network]:
     if not base:
         return []
@@ -232,21 +251,53 @@ def compile_profile(
     include = _expand_entries(
         routing.get("include"), base_dir=base_dir, cache_dir=cache_dir, refresh=refresh
     )
-    exclude = _expand_entries(
+    exclude_raw = _expand_entries(
         routing.get("exclude"), base_dir=base_dir, cache_dir=cache_dir, refresh=refresh
     )
     if routing.get("exclude_private", True):
-        exclude.extend(PRIVATE_V4)
+        exclude_raw = list(exclude_raw) + list(PRIVATE_V4)
 
     if start == "all":
         base = [IPv4Network("0.0.0.0/0")]
     else:
         base = []
+
+    max_cidrs = routing.get("max_allowed_cidrs")
+    if max_cidrs is None:
+        max_cidrs = DEFAULT_MAX_ALLOWED_CIDRS if start == "all" and exclude_raw else 0
+    max_cidrs = int(max_cidrs)
+
+    coarsen_prefix = routing.get("exclude_coarsen_prefix")
+    if coarsen_prefix is None and max_cidrs and exclude_raw:
+        coarsen_prefix = 12
+    coarsen_prefix = int(coarsen_prefix) if coarsen_prefix is not None else None
+
+    exclude = (
+        _coarsen(exclude_raw, coarsen_prefix) if coarsen_prefix is not None else exclude_raw
+    )
     allowed = _subtract(_union(base + include), exclude)
+
+    # If still too many routes for Android, coarsen excludes further (larger blocks).
+    used_prefix = coarsen_prefix
+    while max_cidrs and len(allowed) > max_cidrs and used_prefix is not None and used_prefix > 8:
+        used_prefix -= 1
+        exclude = _coarsen(exclude_raw, used_prefix)
+        allowed = _subtract(_union(base + include), exclude)
+        print(
+            f"warn: {profile_id}: coarsened excludes to /{used_prefix} "
+            f"→ {len(allowed)} AllowedIPs (cap {max_cidrs})",
+            file=sys.stderr,
+        )
+
+    if max_cidrs and len(allowed) > max_cidrs:
+        raise SystemExit(
+            f"profile {profile_id}: AllowedIPs still {len(allowed)} after coarsen "
+            f"(cap {max_cidrs}); raise max_allowed_cidrs or change routing"
+        )
+
     if not allowed and start == "all":
         raise SystemExit(f"profile {profile_id}: AllowedIPs empty after exclude")
     if not allowed and start == "none" and not include:
-        # Whitelist-empty is invalid for a tunnel; fall back to full for safety? No — error.
         raise SystemExit(f"profile {profile_id}: start=none needs non-empty include")
 
     allowed_text = ",".join(str(n) for n in allowed)
@@ -267,6 +318,7 @@ def compile_profile(
         "qr_ok": est_conf <= QR_BUDGET,
         "copy_ok": est_conf <= 256,
         "est_conf_bytes": est_conf,
+        "exclude_coarsen_prefix": used_prefix,
     }
 
 
@@ -328,6 +380,7 @@ def main() -> None:
             "qr_ok": compiled["qr_ok"],
             "copy_ok": compiled["copy_ok"],
             "est_conf_bytes": compiled["est_conf_bytes"],
+            "exclude_coarsen_prefix": compiled.get("exclude_coarsen_prefix"),
         }
         (dest / "meta.json").write_text(
             json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"

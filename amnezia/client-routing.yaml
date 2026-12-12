@@ -22,6 +22,10 @@ profiles:
       include: []
       exclude:
         - country: RU
+      # Android AmneziaWG dies with TransactionTooLargeException on ~20k routes.
+      # Coarsen RU excludes to larger blocks so AllowedIPs stays under the cap.
+      exclude_coarsen_prefix: 12
+      max_allowed_cidrs: 400
 
   full:
     label: "Весь трафик"
