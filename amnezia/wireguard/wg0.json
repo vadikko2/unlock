@@ -409,6 +409,17 @@
       "createdAt": "2026-12-12T13:56:07.851Z",
       "updatedAt": "2026-12-12T13:56:07.851Z",
       "enabled": true
+    },
+    "bc8273f7-3ec9-4010-8d8f-c70e76590c4d": {
+      "id": "bc8273f7-3ec9-4010-8d8f-c70e76590c4d",
+      "name": "vadkoz-iPhone-b5633bce-40ee-4662-a176-3201c9cd70a8",
+      "address": "10.9.0.35",
+      "privateKey": "aDfDho2XM7zv9ZYJhhOeBYx0pgJ1h16OeFlJFuLOWE0=",
+      "publicKey": "Dih0DHhRUG9/0ZHAd/VUWOJc+rTtVv/M4JarxNFztGs=",
+      "preSharedKey": "8GAWk4gWIKQJSUxLGSVfXMIh8qJ3W00gJLbhG7tAD9E=",
+      "createdAt": "2026-12-12T14:06:21.814Z",
+      "updatedAt": "2026-12-12T14:06:21.814Z",
+      "enabled": true
     }
   }
 }
