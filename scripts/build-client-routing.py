@@ -275,14 +275,15 @@ def compile_profile(
     exclude = (
         _coarsen(exclude_raw, coarsen_prefix) if coarsen_prefix is not None else exclude_raw
     )
-    allowed = _subtract(_union(base + include), exclude)
+    # Include always wins: needed after coarsen, which over-excludes (e.g. Telegram DCs).
+    allowed = _union(_subtract(_union(base), exclude) + include)
 
     # If still too many routes for Android, coarsen excludes further (larger blocks).
     used_prefix = coarsen_prefix
     while max_cidrs and len(allowed) > max_cidrs and used_prefix is not None and used_prefix > 8:
         used_prefix -= 1
         exclude = _coarsen(exclude_raw, used_prefix)
-        allowed = _subtract(_union(base + include), exclude)
+        allowed = _union(_subtract(_union(base), exclude) + include)
         print(
             f"warn: {profile_id}: coarsened excludes to /{used_prefix} "
             f"→ {len(allowed)} AllowedIPs (cap {max_cidrs})",

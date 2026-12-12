@@ -19,7 +19,9 @@ profiles:
       dns: "77.88.8.8"
     routing:
       start: all
-      include: []
+      # Forces these through VPN even when they sit inside coarsened RU excludes.
+      include:
+        - file: lists/must-vpn.txt
       exclude:
         - country: RU
       # Android AmneziaWG dies with TransactionTooLargeException on ~20k routes.

@@ -1,2 +1,14 @@
 # CIDRs that must go through the VPN (used via `file:` in include).
 # One prefix per line. Lines starting with # are ignored.
+#
+# Official Telegram IPv4 (https://core.telegram.org/resources/cidr.txt).
+# Coarsened RU excludes (/12) swallow these ranges; include re-adds them.
+91.105.192.0/23
+91.108.4.0/22
+91.108.8.0/22
+91.108.12.0/22
+91.108.16.0/22
+91.108.20.0/22
+91.108.56.0/22
+149.154.160.0/20
+185.76.151.0/24
