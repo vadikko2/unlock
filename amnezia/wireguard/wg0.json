@@ -343,6 +343,28 @@
       "createdAt": "2026-12-12T11:43:04.450Z",
       "updatedAt": "2026-12-12T11:43:04.450Z",
       "enabled": true
+    },
+    "d8c275e3-250c-420c-9dbf-22c86b4a70cb": {
+      "id": "d8c275e3-250c-420c-9dbf-22c86b4a70cb",
+      "name": "vadkoz-iPhone-1051a47d-fed3-49e9-b3fd-88b1f105ca9e",
+      "address": "10.9.0.32",
+      "privateKey": "aFG+UsFsNWln8HJmNO6lN97/Cs9VdCV5p3O35znMamI=",
+      "publicKey": "rD9QyyOVKwvlgEiXhgM1Z+4FgpYcv06u5rZ6JKZNWD0=",
+      "preSharedKey": "hvoRJrV1YMf5lzeM8cXga387+drD3sG39+4hqvC9WRQ=",
+      "createdAt": "2026-12-12T12:26:42.926Z",
+      "updatedAt": "2026-12-12T12:26:42.926Z",
+      "enabled": true
+    },
+    "f5d4f484-c05d-44b6-a5ee-2c55306bf7d5": {
+      "id": "f5d4f484-c05d-44b6-a5ee-2c55306bf7d5",
+      "name": "vadkoz-iPhone-d4b30f52-c07a-48af-81fe-c6b18f38ac69",
+      "address": "10.9.0.33",
+      "privateKey": "qK5V501PxP4btpV5nLbIf5utCetPIwb2weMCWbiCH3g=",
+      "publicKey": "e+Lxbuq2RNfwcFG3unqPwQ1SzBbxjZVYXx/rIsWsWR4=",
+      "preSharedKey": "LotPi+GCg2ifj0C77foVIQyhtpKkW2UIzISpgPIwZlY=",
+      "createdAt": "2026-12-12T12:32:47.191Z",
+      "updatedAt": "2026-12-12T12:32:47.191Z",
+      "enabled": true
     }
   }
 }
