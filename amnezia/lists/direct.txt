@@ -1,0 +1,2 @@
+# CIDRs that should stay off the VPN (used via `file:` in exclude).
+# One prefix per line. Lines starting with # are ignored.

@@ -55,6 +55,11 @@ class IssuedConfig(cqrs.Response):
     stored: str = ""
     body: str = ""
     applied: bool = False
+    profile: str = ""
+    profile_label: str = ""
+    profile_description: str = ""
+    qr_ok: bool = True
+    copy_ok: bool = False
 
 
 class SyncResult(cqrs.Response):
@@ -111,6 +116,7 @@ class DecideAccessCommand(cqrs.Request[AccessDecision]):
 class IssueAmneziaCommand(cqrs.Request[IssuedConfig]):
     name: str
     owner: str = ""
+    profile: str = "full"
 
 
 class IssueVlessCommand(cqrs.Request[IssuedConfig]):
@@ -232,11 +238,15 @@ class IssueAmneziaHandler(cqrs.RequestHandler[IssueAmneziaCommand]):
         if not name:
             return IssuedConfig(ok=False, kind="Amnezia")
         stored = _stored_name(request.owner, name)
+        profile = (request.profile or "full").strip() or "full"
         try:
-            result = await amnezia.create_via_panel(self._deps.cfg, stored)
+            result = await amnezia.create_via_panel(
+                self._deps.cfg, stored, profile=profile
+            )
         except Exception:
             log.exception("amnezia panel create failed")
             return IssuedConfig(ok=False, kind="Amnezia")
+        meta = result.get("meta") or {}
         return IssuedConfig(
             ok=True,
             kind="Amnezia",
@@ -244,6 +254,11 @@ class IssueAmneziaHandler(cqrs.RequestHandler[IssueAmneziaCommand]):
             stored=result["name"],
             body=result["conf"],
             applied=True,
+            profile=str(meta.get("id") or profile),
+            profile_label=str(meta.get("label") or profile),
+            profile_description=str(meta.get("description") or ""),
+            qr_ok=bool(meta.get("qr_ok", True)),
+            copy_ok=bool(meta.get("copy_ok", False)),
         )
 
 

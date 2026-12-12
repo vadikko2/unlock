@@ -1,0 +1,39 @@
+# Source of truth for client Amnezia .conf routing (AllowedIPs, DNS, MTU, keepalive).
+# Change → rebuild tg-bot (or `make build-client-routing`) → new bot issues only.
+# Already-imported configs do not update themselves.
+
+version: 1
+
+defaults:
+  client:
+    mtu: 1280
+    persistent_keepalive: 25
+  routing:
+    exclude_private: true
+
+profiles:
+  daily:
+    label: "Повседневный"
+    description: "Зарубежное через VPN; банк, VK и магазины — по твоему обычному интернету."
+    client:
+      dns: "77.88.8.8"
+    routing:
+      start: all
+      include: []
+      exclude:
+        - country: RU
+
+  full:
+    label: "Весь трафик"
+    description: "Всё через зарубежный сервер — банк и VK могут не открыться."
+    suggest_profile: daily
+    client:
+      dns: "1.1.1.1"
+    routing:
+      start: all
+      include: []
+      exclude: []
+      # Keep 0.0.0.0/0 so QR still works; OS/Amnezia usually keeps LAN local.
+      exclude_private: false
+
+default_profile: daily

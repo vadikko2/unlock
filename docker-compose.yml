@@ -49,8 +49,8 @@ services:
 
   tg-bot:
     build:
-      context: ./bot
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: bot/Dockerfile
     image: unlock-tg-bot:local
     container_name: tg-bot
     restart: unless-stopped
@@ -80,6 +80,8 @@ services:
       VLESS_CLIENTS_PATH: /opt/unlock/xray/clients.json
       UNLOCK_ROOT: /opt/unlock
       ACCESS_PATH: /var/lib/unlock-bot/access.json
+      CLIENT_ROUTING_DIR: /app/routing
+
     volumes:
       # Shared with amnezia-wg-easy: the bot appends peers to the same wg0.json.
       - ./amnezia/wireguard:/data

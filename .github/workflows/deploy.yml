@@ -23,7 +23,7 @@ jobs:
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
           port: 22
-          source: "docker-compose.yml,amnezia/,bot/,scripts/render-xray-config.py,xray/clients.json,.env.example"
+          source: "docker-compose.yml,.dockerignore,amnezia/,bot/,scripts/,xray/clients.json,.env.example"
           target: /opt/unlock
           overwrite: true
 

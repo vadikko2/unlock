@@ -29,7 +29,13 @@ def env() -> dict[str, str]:
     return data
 
 
-def export_config(server: dict, client: dict, values: dict[str, str]) -> str:
+def export_config(
+    server: dict,
+    client: dict,
+    values: dict[str, str],
+    *,
+    profile: str | None = None,
+) -> str:
     host = values.get("WG_HOST")
     if not host:
         raise SystemExit("WG_HOST is not set (set it in .env)")
@@ -38,6 +44,18 @@ def export_config(server: dict, client: dict, values: dict[str, str]) -> str:
     allowed = values.get("WG_ALLOWED_IPS", "0.0.0.0/0")
     mtu = values.get("WG_MTU", "1280")
     keepalive = values.get("WG_PERSISTENT_KEEPALIVE", "25")
+    if profile:
+        build = ROOT / "amnezia" / "build" / "profiles" / profile
+        meta_path = build / "meta.json"
+        allowed_path = build / "allowed-ips.txt"
+        if meta_path.is_file() and allowed_path.is_file():
+            import json
+
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            dns = str(meta.get("dns") or dns)
+            mtu = str(meta.get("mtu") or mtu)
+            keepalive = str(meta.get("persistent_keepalive") or keepalive)
+            allowed = allowed_path.read_text(encoding="utf-8").strip() or allowed
     return "\n".join(
         [
             "[Interface]",

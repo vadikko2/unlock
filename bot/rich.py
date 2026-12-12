@@ -123,8 +123,27 @@ def notice(title: str, body: str | None = None) -> Card:
 def welcome() -> Card:
     return _card(
         _heading("Привет"),
-        _paragraph("Я выдаю конфиги Amnezia и VLESS. Выбери действие ниже."),
+        _paragraph(
+            "Я выдаю конфиги Amnezia и VLESS. Для Amnezia сначала спросит режим — "
+            "повседневный обычно то, что нужно."
+        ),
         plain=ui.welcome(),
+    )
+
+
+def amnezia_profile_chooser() -> Card:
+    return _card(
+        _heading("Режим Amnezia"),
+        _paragraph(ui.AMNEZIA_CHOOSER_TEXT),
+        plain=ui.AMNEZIA_CHOOSER_TEXT,
+    )
+
+
+def amnezia_nudge() -> Card:
+    return _card(
+        _heading("Точно весь трафик?"),
+        _paragraph(ui.AMNEZIA_NUDGE_TEXT),
+        plain=ui.AMNEZIA_NUDGE_TEXT,
     )
 
 
@@ -250,8 +269,12 @@ def config_card(
     kind: str,
     label: str,
     body: str,
-    qr_png: bytes,
+    qr_png: bytes | None,
     filename: str,
+    profile_label: str = "",
+    profile_description: str = "",
+    qr_ok: bool = True,
+    copy_ok: bool = False,
 ) -> Card:
     blocks: list = [_heading(kind), _paragraph(label)]
     if kind == "VLESS":
@@ -271,6 +294,10 @@ def config_card(
             f"<code>{html.escape(body)}</code>"
         )
     else:
+        if profile_label:
+            blocks.append(_paragraph(f"Режим: {profile_label}"))
+        if profile_description:
+            blocks.append(_paragraph(profile_description))
         blocks.append(
             InputRichBlockDocument(
                 document=InputMediaDocument(
@@ -279,20 +306,33 @@ def config_card(
                 caption=RichBlockCaption(text="Файл для импорта"),
             )
         )
+        if copy_ok and len(body) <= ui.COPY_LIMIT:
+            blocks.append(
+                _buttons(_button("Скопировать конфиг", copy=body, style="success"))
+            )
+        if not qr_ok:
+            blocks.append(_paragraph(ui.AMNEZIA_LARGE_HINT))
         apps = _buttons(
             _button("AmneziaWG · iPhone", url=ui.AMNEZIA_IOS),
             _button("AmneziaWG · Android", url=ui.AMNEZIA_ANDROID),
         )
         plain = f"{kind} «{html.escape(label)}»"
+        if profile_label:
+            plain += f"\nРежим: {html.escape(profile_label)}"
+        if profile_description:
+            plain += f"\n{html.escape(profile_description)}"
+        if not qr_ok:
+            plain += f"\n{html.escape(ui.AMNEZIA_LARGE_HINT)}"
     blocks.append(apps)
-    blocks.append(
-        InputRichBlockPhoto(
-            photo=InputMediaPhoto(
-                media=BufferedInputFile(qr_png, filename=f"{filename}.png")
-            ),
-            caption=RichBlockCaption(text="QR для приложения"),
+    if qr_ok and qr_png:
+        blocks.append(
+            InputRichBlockPhoto(
+                photo=InputMediaPhoto(
+                    media=BufferedInputFile(qr_png, filename=f"{filename}.png")
+                ),
+                caption=RichBlockCaption(text="QR для приложения"),
+            )
         )
-    )
     return _card(*blocks, plain=plain)
 
 

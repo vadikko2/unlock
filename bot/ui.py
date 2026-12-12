@@ -27,8 +27,53 @@ def safe_filename(name: str) -> str:
 
 
 def welcome() -> str:
-    return "Привет! Я выдаю конфиги Amnezia и VLESS."
+    return (
+        "Привет! Я выдаю конфиги Amnezia и VLESS.\n"
+        "Для Amnezia сначала спросит режим: повседневный обычно то, что нужно."
+    )
 
+
+AMNEZIA_CHOOSER_TEXT = (
+    "Сейчас сделаем конфиг Amnezia. Сначала выбери режим — от этого\n"
+    "зависит, будет ли у тебя нормально открываться банк и российские\n"
+    "приложения, пока VPN включён.\n"
+    "\n"
+    "Повседневный — то, что обычно и нужно.\n"
+    "Зарубежное (YouTube, ChatGPT, сайты, которые без VPN не открываются)\n"
+    "идёт через наш сервер. А банк, VK, MAX, Ozon и прочие российские\n"
+    "сервисы VPN не трогает: они ходят по твоему обычному домашнему\n"
+    "или мобильному интернету. Поэтому можно держать VPN включённым\n"
+    "и параллельно пользоваться приложением банка или маркетплейсом.\n"
+    "\n"
+    "Весь трафик — более жёсткий вариант.\n"
+    "Тут уже вообще всё пропускается через зарубежный сервер, в том числе\n"
+    "банки и российские приложения. Многие из них такое не любят:\n"
+    "не открываются, ругаются на «подозрительный вход» или просто\n"
+    "висят. Имеет смысл, только если сознательно хочешь гнать всё\n"
+    "через VPN.\n"
+    "\n"
+    "Если не уверен — бери повседневный."
+)
+
+AMNEZIA_NUDGE_TEXT = (
+    "Ок, но на всякий случай уточню.\n"
+    "\n"
+    "Если выбрать «весь трафик», то банк, VK, MAX и магазины тоже\n"
+    "пойдут через сервер за границей. Из‑за этого они часто перестают\n"
+    "нормально открываться — как будто VPN «ломает» привычные приложения.\n"
+    "\n"
+    "В повседневном режиме наоборот: то, что режут в России, идёт\n"
+    "через VPN, а российские сервисы остаются на твоём обычном интернете.\n"
+    "Большинству так спокойнее на каждый день.\n"
+    "\n"
+    "Можешь всё равно взять весь трафик — просто предупредил."
+)
+
+AMNEZIA_LARGE_HINT = (
+    "Импортируй файл в AmneziaWG.\n"
+    "Скопировать весь конфиг кнопкой нельзя — он длинный из‑за списка маршрутов.\n"
+    "QR тоже может не прийти по той же причине."
+)
 
 _NO_PROXY = "localhost,127.0.0.1,::1,.local,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
 MENU_CALLBACKS = frozenset({"get_amnezia", "get_vless", "status", "proxy_help"})
@@ -74,6 +119,46 @@ def device_keyboard(kind: str) -> InlineKeyboardMarkup:
             [
                 InlineKeyboardButton(text="Mac", callback_data=data("Mac")),
                 InlineKeyboardButton(text="Другое имя", callback_data=data("custom")),
+            ],
+            [InlineKeyboardButton(text="Отмена", callback_data="cancel_name")],
+        ]
+    )
+
+
+def amnezia_profile_keyboard(profiles: list[dict], *, default_id: str) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for item in profiles:
+        pid = str(item.get("id") or "")
+        label = str(item.get("label") or pid)
+        style = "primary" if pid == default_id else None
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=label,
+                    callback_data=f"amnezia_profile:{pid}",
+                    style=style,
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton(text="Отмена", callback_data="cancel_name")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def amnezia_nudge_keyboard(*, suggest_id: str, keep_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="Взять повседневный",
+                    callback_data=f"amnezia_nudge:{suggest_id}",
+                    style="primary",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="Оставить весь трафик",
+                    callback_data=f"amnezia_nudge:{keep_id}",
+                )
             ],
             [InlineKeyboardButton(text="Отмена", callback_data="cancel_name")],
         ]

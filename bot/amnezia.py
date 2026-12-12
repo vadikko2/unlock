@@ -17,6 +17,8 @@ from pathlib import Path
 
 import httpx
 
+import routing
+
 
 def export_config(server: dict, client: dict, values: dict[str, str]) -> str:
     host = values["WG_HOST"]
@@ -87,10 +89,11 @@ def _write_json(path: Path, data: dict) -> None:
     os.chmod(path, 0o600)
 
 
-async def create_via_panel(cfg: dict, name: str) -> dict:
-    """Create a peer through wg-easy. Returns {client, conf, name}.
+async def create_via_panel(cfg: dict, name: str, *, profile: str = "full") -> dict:
+    """Create a peer through wg-easy. Returns {client, conf, name, profile, meta}.
 
     The panel runs `wg syncconf` itself — existing tunnels stay up.
+    Client AllowedIPs/DNS/MTU come from the baked routing profile, not the panel.
     """
     base = (cfg.get("AMNEZIA_UI_URL") or "").rstrip("/")
     if not base:
@@ -98,6 +101,7 @@ async def create_via_panel(cfg: dict, name: str) -> dict:
     password = cfg.get("AMNEZIA_PASSWORD") or ""
     label = (name or "").strip() or "client"
     seeded = f"{label}-{uuid.uuid4()}"
+    meta = routing.load_profile_meta(profile, cfg)
 
     async with httpx.AsyncClient(timeout=30.0) as http:
         if password:
@@ -121,7 +125,14 @@ async def create_via_panel(cfg: dict, name: str) -> dict:
         if not conf.strip().startswith("[Interface]"):
             raise RuntimeError("панель не отдала .conf")
 
-    return {"client": match, "conf": conf if conf.endswith("\n") else conf + "\n", "name": seeded}
+    conf = routing.apply_client_routing(conf, meta)
+    return {
+        "client": match,
+        "conf": conf if conf.endswith("\n") else conf + "\n",
+        "name": seeded,
+        "profile": profile,
+        "meta": meta,
+    }
 
 
 def add_client(wg_json: Path, name: str) -> dict:

@@ -32,6 +32,7 @@ import access
 import engine
 import qr
 import rich
+import routing
 import ui
 
 logging.basicConfig(
@@ -67,6 +68,7 @@ def load_cfg() -> dict:
         ),
         "UNLOCK_ROOT": os.environ.get("UNLOCK_ROOT", "/opt/unlock"),
         "ACCESS_PATH": os.environ.get("ACCESS_PATH", "/var/lib/unlock-bot/access.json"),
+        "CLIENT_ROUTING_DIR": os.environ.get("CLIENT_ROUTING_DIR", "/app/routing"),
         "values": {
             "WG_HOST": os.environ["WG_HOST"],
             "WG_PORT": os.environ.get("WG_PORT", "443"),
@@ -433,7 +435,47 @@ def build_router(cfg: dict, mediator) -> Router:
         await state.clear()
         await _delete_message(bot, chat_id, data.get("prompt_id"))
 
-    async def begin_pick(cb: CallbackQuery, state: FSMContext, kind: str) -> None:
+    async def begin_pick(
+        cb: CallbackQuery,
+        state: FSMContext,
+        kind: str,
+        *,
+        profile: str | None = None,
+        take_menu: bool = True,
+    ) -> None:
+        await cb.answer()
+        if not isinstance(cb.message, Message):
+            return
+        data = await state.get_data()
+        if data.get("prompt_id"):
+            await _delete_message(cb.bot, cb.message.chat.id, data["prompt_id"])
+        menu_message_id = data.get("menu_message_id", cb.message.message_id)
+        menu_only = data.get("menu_only", True)
+        if take_menu:
+            kept = ui.without_menu(cb.message.reply_markup) if cb.message.reply_markup else None
+            await _take_menu(cb.message)
+            menu_message_id = cb.message.message_id
+            menu_only = kept is None
+        label = "Amnezia" if kind == "amnezia" else "VLESS"
+        sent = await rich.deliver(
+            cb.message,
+            rich.device_prompt(label),
+            reply_markup=ui.device_keyboard(kind),
+        )
+        await state.set_state(ConfigForm.name)
+        payload = {
+            "kind": kind,
+            "prompt_id": sent.message_id,
+            "menu_message_id": menu_message_id,
+            "menu_only": menu_only,
+            "force_reply": False,
+        }
+        if kind == "amnezia":
+            payload["profile"] = profile or routing.default_profile_id(cfg)
+        payload["stage"] = "device"
+        await state.update_data(**payload)
+
+    async def begin_amnezia_profiles(cb: CallbackQuery, state: FSMContext) -> None:
         await cb.answer()
         if not isinstance(cb.message, Message):
             return
@@ -442,19 +484,22 @@ def build_router(cfg: dict, mediator) -> Router:
             await _delete_message(cb.bot, cb.message.chat.id, data["prompt_id"])
         kept = ui.without_menu(cb.message.reply_markup) if cb.message.reply_markup else None
         await _take_menu(cb.message)
-        label = "Amnezia" if kind == "amnezia" else "VLESS"
+        profiles = routing.list_profiles(cfg)
+        default_id = routing.default_profile_id(cfg)
         sent = await rich.deliver(
             cb.message,
-            rich.device_prompt(label),
-            reply_markup=ui.device_keyboard(kind),
+            rich.amnezia_profile_chooser(),
+            reply_markup=ui.amnezia_profile_keyboard(profiles, default_id=default_id),
         )
         await state.set_state(ConfigForm.name)
         await state.update_data(
-            kind=kind,
+            kind="amnezia",
             prompt_id=sent.message_id,
             menu_message_id=cb.message.message_id,
             menu_only=kept is None,
             force_reply=False,
+            profile=None,
+            stage="profile",
         )
 
     @router.message(CommandStart())
@@ -464,7 +509,61 @@ def build_router(cfg: dict, mediator) -> Router:
 
     @router.callback_query(F.data == "get_amnezia")
     async def on_get_amnezia(cb: CallbackQuery, state: FSMContext):
-        await begin_pick(cb, state, "amnezia")
+        await begin_amnezia_profiles(cb, state)
+
+    @router.callback_query(F.data.startswith("amnezia_profile:"))
+    async def on_amnezia_profile(cb: CallbackQuery, state: FSMContext):
+        profile = (cb.data or "").split(":", 1)[-1]
+        info = routing.get_profile(profile, cfg)
+        if not info:
+            await cb.answer("Неизвестный режим", show_alert=True)
+            return
+        suggest = info.get("suggest_profile")
+        if suggest and routing.get_profile(str(suggest), cfg):
+            await cb.answer()
+            if not isinstance(cb.message, Message):
+                return
+            data = await state.get_data()
+            sent = await rich.deliver(
+                cb.message,
+                rich.amnezia_nudge(),
+                reply_markup=ui.amnezia_nudge_keyboard(
+                    suggest_id=str(suggest), keep_id=profile
+                ),
+            )
+            try:
+                await cb.message.delete()
+            except Exception:
+                log.debug("could not delete profile picker", exc_info=True)
+            await state.update_data(
+                kind="amnezia",
+                prompt_id=sent.message_id,
+                profile=profile,
+                force_reply=False,
+                menu_message_id=data.get("menu_message_id"),
+                menu_only=data.get("menu_only", True),
+                stage="nudge",
+            )
+            return
+        await begin_pick(cb, state, "amnezia", profile=profile, take_menu=False)
+        if isinstance(cb.message, Message):
+            try:
+                await cb.message.delete()
+            except Exception:
+                log.debug("could not delete profile picker", exc_info=True)
+
+    @router.callback_query(F.data.startswith("amnezia_nudge:"))
+    async def on_amnezia_nudge(cb: CallbackQuery, state: FSMContext):
+        profile = (cb.data or "").split(":", 1)[-1]
+        if not routing.get_profile(profile, cfg):
+            await cb.answer("Неизвестный режим", show_alert=True)
+            return
+        await begin_pick(cb, state, "amnezia", profile=profile, take_menu=False)
+        if isinstance(cb.message, Message):
+            try:
+                await cb.message.delete()
+            except Exception:
+                log.debug("could not delete nudge", exc_info=True)
 
     @router.callback_query(F.data == "get_vless")
     async def on_get_vless(cb: CallbackQuery, state: FSMContext):
@@ -541,16 +640,24 @@ def build_router(cfg: dict, mediator) -> Router:
         kind: str,
         prompt_id: int | None,
         *,
+        user,
         force_reply: bool,
+        profile: str | None = None,
     ) -> None:
         await _set_prompt(
             message.bot, message.chat.id, prompt_id, "Создаю…", "primary", force_reply=force_reply
         )
-        owner = _owner_login(message.from_user)
+        owner = _owner_login(user)
         if kind == "vless":
             result = await mediator.send(engine.IssueVlessCommand(name=name, owner=owner))
         else:
-            result = await mediator.send(engine.IssueAmneziaCommand(name=name, owner=owner))
+            result = await mediator.send(
+                engine.IssueAmneziaCommand(
+                    name=name,
+                    owner=owner,
+                    profile=profile or routing.default_profile_id(cfg),
+                )
+            )
         menu = menu_for()
         if not result.ok or not result.body:
             body = (
@@ -566,14 +673,26 @@ def build_router(cfg: dict, mediator) -> Router:
         fname = ui.safe_filename(result.label)
         shown = f"{result.kind} «{html.escape(result.label)}»"
         menu_here = menu if result.applied else None
+        qr_ok = True if result.kind == "VLESS" else bool(result.qr_ok)
+        qr_png = None
+        if qr_ok:
+            try:
+                qr_png = qr.make_qr_png(result.body)
+            except Exception:
+                log.warning("QR encode failed", exc_info=True)
+                qr_ok = False
         sent = None
         try:
             card = rich.config_card(
                 kind=result.kind,
                 label=result.label,
                 body=result.body,
-                qr_png=qr.make_qr_png(result.body),
+                qr_png=qr_png,
                 filename=fname,
+                profile_label=result.profile_label,
+                profile_description=result.profile_description,
+                qr_ok=qr_ok,
+                copy_ok=bool(result.copy_ok),
             )
             sent = await rich.try_answer(message, card, reply_markup=menu_here)
         except Exception as exc:
@@ -586,16 +705,26 @@ def build_router(cfg: dict, mediator) -> Router:
                     reply_markup=ui.vless_keyboard(),
                 )
             else:
+                caption = shown
+                if result.profile_label:
+                    caption += f"\nРежим: {html.escape(result.profile_label)}"
+                if result.profile_description:
+                    caption += f"\n{html.escape(result.profile_description)}"
+                if not qr_ok:
+                    caption += f"\n{html.escape(ui.AMNEZIA_LARGE_HINT)}"
                 await message.answer_document(
                     BufferedInputFile(result.body.encode("utf-8"), filename=f"{fname}.conf"),
-                    caption=shown,
+                    caption=caption[:1024],
                     reply_markup=ui.amnezia_keyboard(),
                 )
-            await message.answer_photo(
-                BufferedInputFile(qr.make_qr_png(result.body), filename=f"{fname}.png"),
-                caption="QR для приложения",
-                reply_markup=menu_here,
-            )
+            if qr_ok and qr_png:
+                await message.answer_photo(
+                    BufferedInputFile(qr_png, filename=f"{fname}.png"),
+                    caption="QR для приложения",
+                    reply_markup=menu_here,
+                )
+            elif menu_here is not None and result.kind != "VLESS":
+                await message.answer("✅ Готово.", reply_markup=menu_here)
         if result.applied:
             await _settle_prompt(
                 message.bot,
@@ -609,7 +738,7 @@ def build_router(cfg: dict, mediator) -> Router:
             await _notify_config_created(
                 message.bot,
                 mediator,
-                message.from_user,
+                user,
                 kind=result.kind,
                 label=result.label,
                 stored=result.stored,
@@ -665,17 +794,22 @@ def build_router(cfg: dict, mediator) -> Router:
                 force_reply=True,
                 menu_message_id=data.get("menu_message_id"),
                 menu_only=data.get("menu_only", True),
+                profile=data.get("profile"),
+                stage="name",
             )
             return
         if choice not in {"iPhone", "Android", "Mac"}:
             return
+        profile = data.get("profile")
         await state.clear()
         await issue(
             cb.message,
             choice,
             kind,
             cb.message.message_id,
+            user=cb.from_user,
             force_reply=False,
+            profile=profile,
         )
 
     @router.message(ConfigForm.name, F.text)
@@ -688,6 +822,10 @@ def build_router(cfg: dict, mediator) -> Router:
             )
             return
         data = await state.get_data()
+        stage = data.get("stage") or "device"
+        # Profile/nudge screens use the same FSM state; ignore free text there.
+        if stage in {"profile", "nudge"}:
+            return
         await state.clear()
         kind = _prompt_kind(message.reply_to_message) or data.get("kind") or "amnezia"
         prompt_id = data.get("prompt_id")
@@ -698,7 +836,9 @@ def build_router(cfg: dict, mediator) -> Router:
             name,
             kind,
             prompt_id,
+            user=message.from_user,
             force_reply=bool(data.get("force_reply")),
+            profile=data.get("profile"),
         )
 
     @router.callback_query(F.data == "cancel_name")

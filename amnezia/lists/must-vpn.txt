@@ -1,0 +1,2 @@
+# CIDRs that must go through the VPN (used via `file:` in include).
+# One prefix per line. Lines starting with # are ignored.

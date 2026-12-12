@@ -43,13 +43,25 @@ make export-client NAME="Phone"   # rebuild clients/Phone.conf
 
 Don't create peers through the web panel.
 
+### Client routing profiles
+
+Bot-issued Amnezia configs get `AllowedIPs` / DNS / MTU from [`amnezia/client-routing.yaml`](amnezia/client-routing.yaml), not from `WG_ALLOWED_IPS` in `.env`. Profiles support include/exclude lists (`cidr`, `file`, `country`, optional `domain`). Country zones are cached under `amnezia/cache/` (e.g. `ru.zone`).
+
+```bash
+make build-client-routing                 # writes amnezia/build/ (gitignored)
+# or: docker compose build tg-bot         # bakes /app/routing into the image
+```
+
+Only **new** issues pick up YAML changes; already-imported clients must re-import. IPv6 is not in `AllowedIPs` today. `domain:` entries are resolved at compile time and can go stale.
+
 ---
 
 ## Telegram bot
 
 The `tg-bot` service issues AmneziaWG and VLESS configs. Anyone can use it after an owner confirms that the bot was added to that chat. Send `/start`, then:
 
-- **Конфиг Amnezia** — blue button. Offers iPhone, Android, Mac, or a custom name, creates a new peer in `wg0.json` (single-writer `flock`, file re-read from disk each time), and sends one rich message: the name, the `.conf`, app-store buttons and a scannable QR. The chat shows the name you picked. On the server the peer is `login-name-uuid` (Telegram `@login`, or `id123` when there is no username), so the panel and git show who asked. The menu sits under that message, so older messages do not keep a second copy.
+- **Конфиг Amnezia** — blue button. First asks for a **routing mode** from `amnezia/client-routing.yaml` (baked into the bot image): **Повседневный** (foreign traffic via VPN; banks/VK/MAX/shops stay on the home ISP) or **Весь трафик** (everything via the VPS, with a nudge toward everyday mode). Then offers iPhone, Android, Mac, or a custom name, creates a peer, and sends the `.conf`. Everyday mode configs are large (many routes), so import is by **file**; QR/copy are skipped when they would not fit Telegram limits. On the server the peer is `login-name-uuid`. The menu sits under that message.
+
 - **Конфиг VLESS** — same device buttons, appends a UUID to `xray/clients.json`, re-renders `config.json`, restarts `xray`, and sends one rich message in this order: the connection link, the app buttons, then the QR. The link is shown in a short form (`vless://uuid@host:port`) with the line «Нажми на ссылку, чтобы скопировать»; the tap copies the full link. Telegram's copy action holds 256 characters, so a very long profile name is omitted from the copied link, while the QR still carries it. The login lives only in `clients.json` and the Xray email.
 - **Статус** — a compact striped table: `wg0.json` client count, panel reachability, online devices (handshake < 2 min via the wg-easy API), VLESS client count and whether Xray is listening, and the proxy egress IP. Each row is marked ✅, ⚠️, or ❌, the first line says whether anything is wrong, and «Обновить» runs the check again.
 - **Подключиться к proxy** — a rich message with the proxy URL as a code block, a copy button and Проверка / Claude / Codex / Cursor inside the text. Each of those opens its own highlighted snippet. The menu stays under the message.
