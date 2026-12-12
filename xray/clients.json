@@ -55,6 +55,13 @@
       "flow": "xtls-rprx-vision",
       "createdAt": "2026-12-12T11:41:12.153Z",
       "enabled": true
+    },
+    "ee901991-a2e9-4250-ba95-612a0ff8abdd": {
+      "id": "ee901991-a2e9-4250-ba95-612a0ff8abdd",
+      "name": "vadkoz-iPhone-ee901991-a2e9-4250-ba95-612a0ff8abdd",
+      "flow": "xtls-rprx-vision",
+      "createdAt": "2026-12-12T12:28:20.627Z",
+      "enabled": true
     }
   }
 }
