@@ -32,6 +32,7 @@ from aiogram.types import (
 )
 
 import ui
+import vless
 
 log = logging.getLogger("tg-bot")
 
@@ -232,12 +233,21 @@ def config_card(
 ) -> Card:
     blocks: list = [_heading(kind), _paragraph(label)]
     if kind == "VLESS":
-        blocks.append(_pre(body))
+        payload = vless.copy_payload(body)
+        blocks.append(_paragraph("Нажми на ссылку, чтобы скопировать"))
+        if payload:
+            blocks.append(_buttons(_button(vless.compact_link(body), copy=payload)))
+        else:
+            blocks.append(_pre(body))
         apps = _buttons(
             _button("V2Rage · iPhone", url=ui.VLESS_IOS),
             _button("v2rayNG · Android", url=ui.VLESS_ANDROID),
         )
-        plain = f"{kind} «{html.escape(label)}»\n<code>{html.escape(body)}</code>"
+        plain = (
+            f"{kind} «{html.escape(label)}»\n"
+            "Нажми на ссылку, чтобы скопировать\n"
+            f"<code>{html.escape(body)}</code>"
+        )
     else:
         blocks.append(
             InputRichBlockDocument(

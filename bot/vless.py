@@ -42,6 +42,24 @@ def share_link(client: dict, cfg: dict, *, label: str = "") -> str:
     return f"vless://{client['id']}@{host}:{port}?{query}#{name}"
 
 
+def compact_link(link: str) -> str:
+    """Visible form without the query: vless://uuid@host:port."""
+    base = link.split("#", 1)[0].split("?", 1)[0]
+    return base or link
+
+
+def copy_payload(link: str, limit: int = 256) -> str:
+    """Link that fits Telegram's copy button.
+
+    The profile name after # is dropped when the full link is too long.
+    Clients still import it; the name stays on the QR and in the chat.
+    """
+    if len(link) <= limit:
+        return link
+    base = link.split("#", 1)[0]
+    return base if len(base) <= limit else ""
+
+
 def _write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(mode=0o755, exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
