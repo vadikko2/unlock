@@ -192,7 +192,7 @@ def status_card(lines: list[tuple[str, str, str]]) -> Card:
         _heading("Статус"),
         _paragraph(lead),
         _pairs(rows) if rows else _paragraph("Проверки не запустились."),
-        _buttons(_button("Обновить", callback_data="status")),
+        _buttons(_button("Обновить", callback_data="status_refresh")),
         plain=plain,
     )
 
@@ -339,7 +339,7 @@ def config_card(
             blocks.append(_paragraph(mode))
         blocks.append(_heading("Как подключить", size=2))
         blocks.append(
-            _paragraph(ui.AMNEZIA_CONNECT_STEPS if qr_ok else ui.AMNEZIA_LARGE_HINT)
+            _paragraph(ui.AMNEZIA_CONNECT_STEPS if qr_ok else ui.AMNEZIA_FILE_STEPS)
         )
         blocks.append(
             InputRichBlockDocument(
@@ -363,7 +363,7 @@ def config_card(
             plain_parts.append(html.escape(mode))
         plain_parts.append(
             "Как подключить\n"
-            + html.escape(ui.AMNEZIA_CONNECT_STEPS if qr_ok else ui.AMNEZIA_LARGE_HINT)
+            + html.escape(ui.AMNEZIA_CONNECT_STEPS if qr_ok else ui.AMNEZIA_FILE_STEPS)
         )
         plain = "\n\n".join(plain_parts)
         apps2 = None
@@ -415,6 +415,36 @@ async def deliver_chat(
         markup = reply_markup if fallback_markup is None else fallback_markup
         return await bot.send_message(chat_id, card.plain, reply_markup=markup)
     return sent
+
+
+async def replace(
+    message: Message,
+    card: Card,
+    *,
+    reply_markup: InlineKeyboardMarkup | None = None,
+) -> bool:
+    """Rewrite a status bubble in place. A same-content edit counts as success."""
+    try:
+        await message.edit_text(
+            rich_message=card.message,
+            reply_markup=reply_markup,
+            parse_mode=None,
+            link_preview_options=None,
+            disable_web_page_preview=None,
+        )
+        return True
+    except Exception as exc:
+        if "not modified" in str(exc).lower():
+            return True
+        log.warning("rich edit failed: %s", _reason(exc))
+    try:
+        await message.edit_text(card.plain, reply_markup=reply_markup)
+        return True
+    except Exception as exc:
+        if "not modified" in str(exc).lower():
+            return True
+        log.warning("text edit failed: %s", _reason(exc))
+        return False
 
 
 async def try_answer(

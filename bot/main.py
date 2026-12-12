@@ -581,19 +581,28 @@ def build_router(cfg: dict, mediator) -> Router:
             except Exception:
                 log.debug("could not delete nudge", exc_info=True)
 
+    async def _status_card() -> rich.Card:
+        view = await mediator.send(engine.VpnStatusQuery())
+        return rich.status_card([(line.label, line.value, line.state) for line in view.lines])
+
     @router.callback_query(F.data == "status")
     async def on_status(cb: CallbackQuery, state: FSMContext):
         await cb.answer("Проверяю…")
         if not isinstance(cb.message, Message):
             return
         await dismiss_picker(cb.bot, cb.message.chat.id, state)
-        view = await mediator.send(engine.VpnStatusQuery())
+        card = await _status_card()
         await _take_menu(cb.message)
-        await rich.deliver(
-            cb.message,
-            rich.status_card([(line.label, line.value, line.state) for line in view.lines]),
-            reply_markup=menu_for(),
-        )
+        await rich.deliver(cb.message, card, reply_markup=menu_for())
+
+    @router.callback_query(F.data == "status_refresh")
+    async def on_status_refresh(cb: CallbackQuery, state: FSMContext):
+        await cb.answer("Проверяю…")
+        if not isinstance(cb.message, Message):
+            return
+        await dismiss_picker(cb.bot, cb.message.chat.id, state)
+        card = await _status_card()
+        await rich.replace(cb.message, card, reply_markup=cb.message.reply_markup)
 
     @router.callback_query(F.data == "sync_git")
     async def on_sync_git(cb: CallbackQuery, state: FSMContext):
@@ -739,7 +748,7 @@ def build_router(cfg: dict, mediator) -> Router:
                 if result.profile_description:
                     caption += f"\n{html.escape(result.profile_description)}"
                 if not qr_ok:
-                    caption += f"\n{html.escape(ui.AMNEZIA_LARGE_HINT)}"
+                    caption += f"\n\n{html.escape(ui.AMNEZIA_FILE_STEPS)}"
                 await message.answer_document(
                     BufferedInputFile(result.body.encode("utf-8"), filename=f"{fname}.conf"),
                     caption=caption[:1024],
